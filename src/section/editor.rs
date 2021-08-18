@@ -1,36 +1,25 @@
-use druid::widget::{CrossAxisAlignment, Flex, Label};
-use druid::{Color, Widget, WidgetExt};
+use druid::widget::{CrossAxisAlignment, Flex};
+use druid::{Widget};
+
+mod header;
+mod editor;
 
 pub fn build_editor() -> impl Widget<u32> {
-    /*
-     * it should looks like:
-     * ------------------------------------
-     * <|> [file1 x][file2 x][file3 -]  +v|
-     * | 1                        |SAME AS|
-     * | 2                        |SUBLYME|
-     * | 3                        |       |
-     * | 4                        |       |
-     * | 5                        |       |
-     * | 6                        |       |
-     * | 7                        |       |
-     * | 8                        |       |
-     * | 9                        |       |
-     * |10                        |       |
-     * |11                        |       |
-     * |12                        |       |
-     * |13                        |       |
-     * ------------------------------------
-     */
+    // Main Container
+    let mut main_container = Flex::column();
+    main_container.set_cross_axis_alignment(CrossAxisAlignment::Start);
+    main_container.set_must_fill_main_axis(true);
 
-    // Container
-    let mut container = Flex::column();
-    container.set_cross_axis_alignment(CrossAxisAlignment::Start);
-    container.set_must_fill_main_axis(true);
-
-    container.add_child(
-        Label::new("Editor")
-            .padding(5.),
+    // Editor Header
+    main_container.add_child(
+        header::build_header(),
     );
 
-    container.background(Color::rgb8(0, 0xff, 0))
+    // Editor Header
+    main_container.add_flex_child(
+        editor::build_editor(),
+        1.0
+    );
+
+    main_container
 }

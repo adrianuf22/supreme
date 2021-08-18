@@ -1,14 +1,15 @@
-use druid::widget::{Flex, Label};
+use druid::widget::{Flex};
 use druid::{Widget, WidgetExt};
 
+mod status;
+
 pub fn build_bottom() -> impl Widget<u32> {
-    let mut header = Flex::row();
-    header.add_child(
-        Label::new("[| ] - File is untracked, Line 7, Column 19")
-            .padding(2.)
-            .center(),
+    // Main Container
+    let mut main_container = Flex::row();
+    main_container.add_child(
+        status::build_status(),
     );
 
-    header.add_flex_spacer(1.0);
-    header.fix_height(20.0)
+    main_container.add_flex_spacer(1.0);
+    main_container.fix_height(20.0)
 }

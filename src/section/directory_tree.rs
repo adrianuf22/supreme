@@ -1,17 +1,19 @@
-use druid::widget::{CrossAxisAlignment, Flex, Label};
+use druid::widget::{CrossAxisAlignment, Flex};
 use druid::{Color, Widget, WidgetExt};
 
-pub fn build_directory_tree() -> impl Widget<u32> {
-    // Container
-    let mut container = Flex::column();
-    container.set_cross_axis_alignment(CrossAxisAlignment::Start);
-    container.set_must_fill_main_axis(true);
+mod title;
 
-    container.add_child(
-        Label::new("FOLDERS")
-            .padding(5.),
+pub fn build_directory_tree() -> impl Widget<u32> {
+    // Main Container
+    let mut main_container = Flex::column();
+    main_container.set_cross_axis_alignment(CrossAxisAlignment::Start);
+    main_container.set_must_fill_main_axis(true);
+
+    // Title
+    main_container.add_child(
+        title::build_title(),
     );
 
-    container.background(Color::rgb8(0, 0, 0xff))
-        .fix_width(250.0)
+    main_container.fix_width(250.0)
+        .background(Color::rgb8(0x44, 0x44, 0x44))
 }
