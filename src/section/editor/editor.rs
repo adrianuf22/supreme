@@ -1,7 +1,9 @@
 use druid::widget::{Flex, CrossAxisAlignment};
 use druid::{Color, Widget, WidgetExt};
 
-pub fn build_editor() -> impl Widget<u32> {
+use crate::model::app;
+
+pub fn build_editor() -> impl Widget<app::AppState> {
     // Container
     let mut main_container = Flex::row();
     main_container.set_cross_axis_alignment(CrossAxisAlignment::Start);

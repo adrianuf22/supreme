@@ -1,9 +1,11 @@
+mod file;
+
 use druid::widget::{Flex};
 use druid::{Color, Widget, WidgetExt};
 
-mod file;
+use crate::model::app;
 
-pub fn build_header() -> impl Widget<u32> {
+pub fn build_header() -> impl Widget<app::AppState> {
     // Main Container
     let mut main_container = Flex::row();
     main_container.set_must_fill_main_axis(true);

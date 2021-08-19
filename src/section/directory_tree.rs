@@ -3,7 +3,9 @@ use druid::{Color, Widget, WidgetExt};
 
 mod title;
 
-pub fn build_directory_tree() -> impl Widget<u32> {
+use crate::model::app;
+
+pub fn build_directory_tree() -> impl Widget<app::AppState> {
     // Main Container
     let mut main_container = Flex::column();
     main_container.set_cross_axis_alignment(CrossAxisAlignment::Start);

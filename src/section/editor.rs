@@ -4,7 +4,9 @@ use druid::{Widget};
 mod header;
 mod editor;
 
-pub fn build_editor() -> impl Widget<u32> {
+use crate::model::app;
+
+pub fn build_editor() -> impl Widget<app::AppState> {
     // Main Container
     let mut main_container = Flex::column();
     main_container.set_cross_axis_alignment(CrossAxisAlignment::Start);
