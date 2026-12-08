@@ -1,0 +1,3 @@
+// Windows resources for supreme.exe: the icon Explorer and the taskbar show.
+// Compiled to supreme.res by scripts/make-icons.sh; build.rs links it in.
+1 ICON "supreme.ico"

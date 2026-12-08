@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 const WINDOW_TITLE: &str = "Sup?!";
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 const USAGE: &str = "\
 Supreme — my own text editor
@@ -52,11 +53,17 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title(WINDOW_TITLE)
+        .with_inner_size([1000.0, 700.0])
+        .with_min_inner_size([400.0, 300.0]);
+    // Window and taskbar icon; the Windows exe also gets one from build.rs.
+    match eframe::icon_data::from_png_bytes(ICON_PNG) {
+        Ok(icon) => viewport = viewport.with_icon(icon),
+        Err(e) => eprintln!("supreme: bad embedded icon: {e}"),
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            .with_inner_size([1000.0, 700.0])
-            .with_min_inner_size([400.0, 300.0]),
+        viewport,
         ..Default::default()
     };
 

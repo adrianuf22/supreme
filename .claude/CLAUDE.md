@@ -14,6 +14,9 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
 | `scripts/install-wsl.sh` | Builds and installs the exe, links the launcher to `~/.local/bin/sup` |
+| `build.rs` | Links `assets/windows/supreme.res` (the exe icon) into Windows builds |
+| `assets/` | Logo: `icon.png` (1024 px app icon), `mark.png`, `wordmark-{light,dark}.png`; `icon-256.png` is embedded as the window icon |
+| `scripts/make-icons.sh` | Regenerates `icon-256.png`, `windows/supreme.ico` and `windows/supreme.res` from `icon.png` (Pillow + `zig rc`) |
 | `scripts/sup` | WSL launcher (`sup`), like `subl`: converts paths with `wslpath -w`, starts the exe detached |
 
 ## How the app works
@@ -31,6 +34,8 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 - Clippy enforces the minimum Rust version: avoid newer std APIs (for example, use `map_or(true, …)`, not `is_none_or`).
 - The Windows build is `x86_64-pc-windows-gnu`, linked by zig from pip (`ziglang` in `.local-venv`). `cargo-zigbuild` is pinned to 0.20.1 (newer needs Rust 1.88). A shim gives Rust zig's `dlltool`. There is no sudo, so no mingw/GTK.
 - Release builds on Windows use the GUI subsystem, so no console window opens.
+- The exe icon is a prebuilt `.res` committed in `assets/windows/`, so builds need no resource compiler; regenerate it with `scripts/make-icons.sh`, never edit it by hand.
+- The logo was designed by dot (ChatGPT) through llm-relay, thread `supreme-logo` (messages 275-284): a yellow "?!" speech bubble on navy #292A3D, "!" drawn as a text cursor.
 
 ## Commands
 

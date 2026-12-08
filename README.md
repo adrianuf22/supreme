@@ -1,4 +1,9 @@
-# Supreme
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-light.png">
+    <img alt="Supreme" src="assets/wordmark-dark.png" width="420">
+  </picture>
+</h1>
 
 My own text editor: small, fast to start, and keyboard-driven. Written in Rust
 with [egui/eframe](https://github.com/emilk/egui). Runs on Linux and Windows,
@@ -85,6 +90,12 @@ scripts/build-windows.sh   # → target/x86_64-pc-windows-gnu/release/supreme.ex
 This cross-compiles with [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild),
 with zig installed from pip into `.local-venv`, so it needs no `sudo` and no mingw.
 The script installs anything missing on its first run.
+
+### Logo and icons
+
+`assets/` holds the logo: `icon.png` (the 1024 px app icon), `mark.png` (the bubble alone)
+and the two wordmarks. After changing `icon.png`, run `scripts/make-icons.sh` to regenerate
+the window icon (`icon-256.png`) and the Windows exe icon (`assets/windows/`).
 
 ### How `-a` works
 
