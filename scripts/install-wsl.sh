@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Windows exe, installs it to %LOCALAPPDATA%\Programs\Supreme and
-# links the `supreme` launcher into ~/.local/bin. Re-run to update.
+# links the `sup` launcher into ~/.local/bin. Re-run to update.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -21,10 +21,14 @@ mkdir -p "$config"
 echo "$dest/supreme.exe" > "$config/exe-path"
 
 mkdir -p "$HOME/.local/bin"
-ln -sf "$repo/scripts/supreme" "$HOME/.local/bin/supreme"
+# Remove the launcher's old name if it is our link.
+if [[ -L $HOME/.local/bin/supreme && $(readlink "$HOME/.local/bin/supreme") == "$repo/scripts/supreme" ]]; then
+    rm "$HOME/.local/bin/supreme"
+fi
+ln -sf "$repo/scripts/sup" "$HOME/.local/bin/sup"
 
 echo "installed $dest/supreme.exe"
-echo "launcher  ~/.local/bin/supreme -> $repo/scripts/supreme"
+echo "launcher  ~/.local/bin/sup -> $repo/scripts/sup"
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) echo "note: add ~/.local/bin to your PATH" ;;

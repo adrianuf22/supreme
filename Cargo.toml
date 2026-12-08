@@ -5,7 +5,7 @@ authors = ["Rafael Reis <reisraff@gmail.com>"]
 edition = "2021"
 rust-version = "1.81"
 description = "My own text editor"
-license-file = "LICENSE"
+license = "MIT"
 
 [dependencies]
 eframe = "0.31"

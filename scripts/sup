@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # WSL launcher for Supreme, in the spirit of Sublime's `subl`.
 #
-#   supreme                   new window
-#   supreme dir file ...      new window with these folders/files
-#   supreme -a dir file ...   add to the running window (new one if none)
+#   sup                   new window
+#   sup dir file ...      new window with these folders/files
+#   sup -a dir file ...   add to the running window (new one if none)
 #
 # Runs the Windows build by default, converting paths with wslpath.
 # SUPREME_EXE overrides the binary; a Linux binary gets Linux paths.
@@ -40,7 +40,7 @@ to_windows() {
 
 exe=$(find_exe)
 if [[ ! -x $exe ]]; then
-    echo "supreme: $exe not found; run scripts/install-wsl.sh" >&2
+    echo "sup: $exe not found; run scripts/install-wsl.sh" >&2
     exit 1
 fi
 
@@ -50,7 +50,7 @@ for arg in "$@"; do
         -h | --help) usage; exit 0 ;;
         -a | --add) args+=("$arg") ;;
         -v | --version) exec "$exe" --version ;;
-        -*) echo "supreme: unknown option $arg" >&2; usage >&2; exit 2 ;;
+        -*) echo "sup: unknown option $arg" >&2; usage >&2; exit 2 ;;
         *)
             path=$(realpath -m -- "$arg")
             [[ $exe == *.exe ]] && path=$(to_windows "$path")

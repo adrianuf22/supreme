@@ -14,7 +14,7 @@ with a `subl`-style launcher for WSL.
 - **Saving:** Save and Save As. Unsaved tabs show a `●`, which clears if you undo back to the saved text.
 - **No lost work:** asks before closing a tab or quitting with unsaved changes.
 - **Status bar:** file path, save and error messages, and cursor line and column.
-- **One window:** `supreme -a PATH` sends files and folders to the window that's already open.
+- **One window:** `sup -a PATH` sends files and folders to the window that's already open.
 
 ## Install
 
@@ -28,7 +28,7 @@ This script:
 
 1. cross-compiles `supreme.exe` (see [Building for Windows](#building-for-windows)),
 2. installs it to `%LOCALAPPDATA%\Programs\Supreme\supreme.exe`,
-3. links the `supreme` launcher into `~/.local/bin`.
+3. links the `sup` launcher into `~/.local/bin`.
 
 Re-run it to update; close Supreme first, because Windows can't replace a running exe.
 
@@ -36,18 +36,18 @@ Re-run it to update; close Supreme first, because Windows can't replace a runnin
 
 ```bash
 cargo build --release
-cp target/release/supreme ~/.local/bin/supreme
+cp target/release/supreme ~/.local/bin/sup
 ```
 
 ## Usage
 
 ```bash
-supreme                     # new window
-supreme .                   # new window showing this folder
-supreme src/main.rs         # open a file (its folder shows in the sidebar)
-supreme notes/todo.md       # a file that doesn't exist yet opens empty; saving creates it
-supreme -a ../other-repo    # add to the running window (opens one if none is running)
-supreme -a README.md
+sup                     # new window
+sup .                   # new window showing this folder
+sup src/main.rs         # open a file (its folder shows in the sidebar)
+sup notes/todo.md       # a file that doesn't exist yet opens empty; saving creates it
+sup -a ../other-repo    # add to the running window (opens one if none is running)
+sup -a README.md
 ```
 
 The WSL launcher turns paths into Windows paths (`\\wsl.localhost\…`) and
@@ -90,7 +90,7 @@ The script installs anything missing on its first run.
 
 The open window listens on `127.0.0.1` on a random port. It writes the port
 and a random token to a per-user file (`%TEMP%` on Windows, `$XDG_RUNTIME_DIR`
-on Linux). `supreme -a` reads that file, sends the token and paths, and exits.
+on Linux). `sup -a` reads that file, sends the token and paths, and exits.
 If no window answers, it opens a new one.
 
 ## Known limits
@@ -100,6 +100,10 @@ If no window answers, it opens a new one.
 - No syntax highlighting, search, or session restore yet.
 - Very large files (several MB) get slow to edit.
 - Opening WSL files from the Windows build goes through `\\wsl.localhost`, which is slower for big folders.
+
+## License
+
+[MIT](LICENSE)
 
 ## Credits
 

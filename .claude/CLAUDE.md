@@ -13,8 +13,8 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `src/tree.rs` | `Node`: lazily read folder tree (dirs first, `.git` hidden) |
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
-| `scripts/install-wsl.sh` | Builds and installs the exe, links the launcher to `~/.local/bin/supreme` |
-| `scripts/supreme` | WSL launcher, like `subl`: converts paths with `wslpath -w`, starts the exe detached |
+| `scripts/install-wsl.sh` | Builds and installs the exe, links the launcher to `~/.local/bin/sup` |
+| `scripts/sup` | WSL launcher (`sup`), like `subl`: converts paths with `wslpath -w`, starts the exe detached |
 
 ## How the app works
 
