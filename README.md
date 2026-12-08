@@ -16,9 +16,10 @@ with a `subl`-style launcher for WSL.
 - **Folder sidebar:** show one or more folders, folders listed first, `.git` hidden. Refresh with ⟳; right-click a folder to remove it.
 - **Tabs:** open files in tabs. Opening a file that's already open switches to its tab.
 - **Editing:** monospace editor with line numbers and no line wrapping.
-- **Saving:** Save and Save As. Unsaved tabs show a `●`, which clears if you undo back to the saved text.
+- **Saving:** Save and Save As. Unsaved tabs show a `•` (and the window title a `●`), which clears if you undo back to the saved text.
 - **No lost work:** asks before closing a tab or quitting with unsaved changes.
-- **Status bar:** file path, save and error messages, and cursor line and column.
+- **Syntax highlighting:** 194 languages (Sublime Text's grammar format, via syntect). The language comes from the file name, or from the first line when that doesn't decide it (`<?php`, `#!/usr/bin/env node`), so even an unsaved buffer gets colours as you type. The default theme is "Supreme Night", from the logo's colours.
+- **Status bar:** file path, save and error messages, cursor line and column, and the language with how it was chosen (`PHP · file name`, `JavaScript · first line`).
 - **One window:** `sup -a PATH` sends files and folders to the window that's already open.
 
 ## Install
@@ -108,8 +109,9 @@ If no window answers, it opens a new one.
 
 - UTF-8 text files only; other files refuse to open.
 - Add Folder and Save As take a typed path (`~` works). There is no native file dialog yet.
-- No syntax highlighting, search, or session restore yet.
-- Very large files (several MB) get slow to edit.
+- No search or session restore yet. You can't yet pick the language by hand or change the colours (a command palette and theme files are planned).
+- Very large files (several MB) get slow to edit; files over 2 MB are shown without colours.
+- Bold in themes isn't shown: the editor font has no bold style.
 - Opening WSL files from the Windows build goes through `\\wsl.localhost`, which is slower for big folders.
 
 ## License

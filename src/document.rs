@@ -4,6 +4,8 @@ use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::highlight;
+
 /// One open buffer: a file on disk or an untitled scratch buffer.
 pub struct Document {
     pub id: u64,
@@ -15,6 +17,8 @@ pub struct Document {
     pub column: usize,
     /// True until the editor has placed the cursor at the start.
     pub fresh: bool,
+    pub language: highlight::Language,
+    pub highlight: highlight::Cache,
 }
 
 impl Document {
@@ -27,6 +31,8 @@ impl Document {
             line: 1,
             column: 1,
             fresh: true,
+            language: highlight::Language::plain(),
+            highlight: highlight::Cache::default(),
         }
     }
 
@@ -48,6 +54,8 @@ impl Document {
             line: 1,
             column: 1,
             fresh: true,
+            language: highlight::Language::plain(),
+            highlight: highlight::Cache::default(),
         })
     }
 

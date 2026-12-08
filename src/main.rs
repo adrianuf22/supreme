@@ -3,6 +3,7 @@
 
 mod app;
 mod document;
+mod highlight;
 mod ipc;
 mod tree;
 

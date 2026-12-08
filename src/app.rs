@@ -7,10 +7,13 @@ use eframe::egui::{
 };
 
 use crate::document::Document;
+use crate::highlight::{self, Source, Syntaxes};
 use crate::tree::Node;
 
 const FONT_SIZE: f32 = 14.0;
 const MESSAGE_TTL: Duration = Duration::from_secs(5);
+/// Highlighting time per frame; the rest continues on the next frame.
+const HIGHLIGHT_BUDGET: Duration = Duration::from_millis(8);
 
 // Palette carried over from the original druid layout.
 const MENU_BG: Color32 = Color32::from_rgb(0x5b, 0x5b, 0x5b);
@@ -18,6 +21,8 @@ const SIDEBAR_BG: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
 const TABS_BG: Color32 = Color32::from_rgb(0x65, 0x65, 0x7a);
 const EDITOR_BG: Color32 = Color32::from_rgb(0x29, 0x2a, 0x3d);
 const GUTTER_FG: Color32 = Color32::from_rgb(0x70, 0x72, 0x90);
+const CARET: Color32 = Color32::from_rgb(0xff, 0xd2, 0x7a);
+const SELECTION: Color32 = Color32::from_rgb(0x45, 0x47, 0x6a);
 
 const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const SC_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -52,6 +57,7 @@ enum Dialog {
 pub struct Supreme {
     roots: Vec<Node>,
     incoming: Receiver<Vec<PathBuf>>,
+    syntaxes: Syntaxes,
     docs: Vec<Document>,
     active: Option<usize>,
     next_id: u64,
@@ -68,10 +74,14 @@ impl Supreme {
         paths: Vec<PathBuf>,
         incoming: Receiver<Vec<PathBuf>>,
     ) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        let mut visuals = egui::Visuals::dark();
+        visuals.text_cursor.stroke.color = CARET;
+        visuals.selection.bg_fill = SELECTION;
+        cc.egui_ctx.set_visuals(visuals);
         let mut app = Self {
             roots: Vec::new(),
             incoming,
+            syntaxes: Syntaxes::load(),
             docs: Vec::new(),
             active: None,
             next_id: 1,
@@ -101,8 +111,7 @@ impl Supreme {
                 self.open_file(path);
             } else if path.parent().is_some_and(Path::is_dir) {
                 let id = self.take_id();
-                self.docs.push(Document::new_at(id, path));
-                self.activate(self.docs.len() - 1);
+                self.push_doc(Document::new_at(id, path));
             } else {
                 self.error(format!("{}: no such file or folder", path.display()));
             }
@@ -137,7 +146,13 @@ impl Supreme {
 
     fn new_file(&mut self) {
         let id = self.take_id();
-        self.docs.push(Document::untitled(id));
+        self.push_doc(Document::untitled(id));
+    }
+
+    /// Adds a tab, picks its language and makes it the active one.
+    fn push_doc(&mut self, mut doc: Document) {
+        doc.language = self.syntaxes.detect(doc.path.as_deref(), &doc.text);
+        self.docs.push(doc);
         self.activate(self.docs.len() - 1);
     }
 
@@ -148,10 +163,7 @@ impl Supreme {
         }
         let id = self.take_id();
         match Document::open(id, path) {
-            Ok(doc) => {
-                self.docs.push(doc);
-                self.activate(self.docs.len() - 1);
-            }
+            Ok(doc) => self.push_doc(doc),
             Err(e) => self.error(format!("Can't open {}: {e}", path.display())),
         }
     }
@@ -340,6 +352,13 @@ impl Supreme {
                     }
                     if let Some(doc) = self.active.map(|i| &self.docs[i]) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let source = match doc.language.source {
+                                Source::FileName => "Chosen by the file name",
+                                Source::FirstLine => "Chosen by the first line",
+                                Source::Nothing => "No language matched",
+                            };
+                            ui.label(doc.language.label()).on_hover_text(source);
+                            ui.separator();
                             ui.label(format!("Line {}, Column {}", doc.line, doc.column));
                         });
                     }
@@ -415,7 +434,7 @@ impl Supreme {
                     egui::ScrollArea::horizontal().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             for (i, doc) in self.docs.iter().enumerate() {
-                                let dirty = if doc.is_dirty() { " ●" } else { "" };
+                                let dirty = if doc.is_dirty() { " •" } else { "" };
                                 let tab = ui
                                     .selectable_label(i == active, format!("{}{dirty}", doc.name()))
                                     .on_hover_text(
@@ -446,19 +465,33 @@ impl Supreme {
                     ui.memory_mut(|m| m.request_focus(editor_id));
                 }
                 let font = FontId::monospace(FONT_SIZE);
-                let text_color = ui.visuals().text_color();
+                let syntaxes = &self.syntaxes;
+                let fg = syntaxes.foreground();
+                let first_line_before = first_line(&doc.text).to_owned();
+                let scroll_id = ("scroll", doc.id);
+                let Document { text, highlight: cache, language, .. } = &mut *doc;
+                let colour = !language.is_plain() && text.len() <= highlight::MAX_BYTES;
+                let language_name = language.name.clone();
                 let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
-                    let job = LayoutJob::simple(text.to_owned(), font.clone(), text_color, f32::INFINITY);
+                    let job = if colour {
+                        if !cache.update(syntaxes, &language_name, text, HIGHLIGHT_BUDGET) {
+                            ui.ctx().request_repaint();
+                        }
+                        cache.layout(text, &font, fg)
+                    } else {
+                        LayoutJob::simple(text.to_owned(), font.clone(), fg, f32::INFINITY)
+                    };
                     ui.fonts(|f| f.layout_job(job))
                 };
 
+                let mut cursor = None;
                 egui::ScrollArea::both()
-                    .id_salt(("scroll", doc.id))
+                    .id_salt(scroll_id)
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         ui.horizontal_top(|ui| {
                             ui.add_space(6.0);
-                            let lines = doc.text.split('\n').count();
+                            let lines = text.split('\n').count();
                             let width = lines.to_string().len();
                             let gutter: Vec<String> = (1..=lines).map(|n| format!("{n:>width$}")).collect();
                             ui.add(
@@ -467,7 +500,7 @@ impl Supreme {
                                 )
                                 .selectable(false),
                             );
-                            let out = egui::TextEdit::multiline(&mut doc.text)
+                            let out = egui::TextEdit::multiline(text)
                                 .id(editor_id)
                                 .code_editor()
                                 .frame(false)
@@ -477,11 +510,17 @@ impl Supreme {
                                 .min_size(ui.available_size())
                                 .layouter(&mut layouter)
                                 .show(ui);
-                            if let Some(range) = out.cursor_range {
-                                doc.set_cursor(range.primary.ccursor.index);
-                            }
+                            cursor = out.cursor_range.map(|r| r.primary.ccursor.index);
                         });
                     });
+
+                // Typing `<?php` or a shebang into a buffer with no known file name picks its language.
+                if doc.language.source != Source::FileName && first_line(&doc.text) != first_line_before {
+                    doc.language = syntaxes.detect(None, &doc.text);
+                }
+                if let Some(index) = cursor {
+                    doc.set_cursor(index);
+                }
             });
     }
 
@@ -558,6 +597,9 @@ impl Supreme {
                     } else {
                         match self.docs[index].save_as(&path) {
                             Ok(()) => {
+                                // A new name can mean a new language (untitled → notes.md).
+                                let doc = &mut self.docs[index];
+                                doc.language = self.syntaxes.detect(doc.path.as_deref(), &doc.text);
                                 self.info(format!("Saved {}", path.display()));
                                 self.refresh_roots(Some(&path));
                                 if close_after {
@@ -726,6 +768,10 @@ fn tree_node(ui: &mut egui::Ui, node: &mut Node, active: Option<&Path>, actions:
     {
         actions.push(Action::OpenFile(node.path.clone()));
     }
+}
+
+fn first_line(text: &str) -> &str {
+    text.split('\n').next().unwrap_or("")
 }
 
 /// Resolves `~` and relative paths typed into a dialog.

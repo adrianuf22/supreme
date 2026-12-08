@@ -10,6 +10,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `src/main.rs` | CLI parsing (`[-a] [PATH...]`), single-instance handoff, eframe launch |
 | `src/app.rs` | `Supreme` app state and all UI: menu, sidebar, tabs, editor, status bar, modal dialogs |
 | `src/document.rs` | `Document`: one buffer (path, text, saved hash, cursor line/col) |
+| `src/highlight.rs` | `Syntaxes` (syntect + two-face grammars, the Supreme Night theme, language detection by file name then first line) and `Cache` (per-line highlighting state) |
 | `src/tree.rs` | `Node`: lazily read folder tree (dirs first, `.git` hidden) |
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
@@ -20,6 +21,10 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `scripts/sup` | WSL launcher (`sup`), like `subl`: converts paths with `wslpath -w`, starts the exe detached |
 
 ## How the app works
+
+- **Highlighting:** each `Document` has a `language` (with its `Source`) and a `highlight::Cache`. The editor's layouter calls `Cache::update` with an 8 ms budget per frame, then `Cache::layout`. `update` keeps unchanged lines at the top and bottom, re-highlights from the first changed line, and stops once a line starts in the same parser state as before. The invariant, tested in `incremental_matches_fresh_after_edits`: after any edit the cache equals a fresh highlight. Timing (release, 10,000 lines): about 1.3 ms per keystroke, 287 ms for a full first pass (spread over frames), 3 ms to build the layout. Run it with `cargo test --release -- --ignored --nocapture timing`.
+- Languages are chosen when a tab opens, after Save As, and whenever the first line changes in a buffer whose file name didn't decide it.
+- Text shown in egui's proportional font (tabs, menus) must use glyphs Ubuntu-Light has: `•` works, `●` shows as a box on Windows.
 
 - UI code never mutates state while drawing: it pushes `Action`s, applied after the panels in `update()`. Follow that pattern for new UI.
 - Modals live in `Dialog`. They refer to documents by `doc_id`, not tab index, because indexes shift when tabs close.
