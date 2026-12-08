@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# WSL launcher for Supreme, in the spirit of Sublime's `subl`.
+#
+#   supreme                   new window
+#   supreme dir file ...      new window with these folders/files
+#   supreme -a dir file ...   add to the running window (new one if none)
+#
+# Runs the Windows build by default, converting paths with wslpath.
+# SUPREME_EXE overrides the binary; a Linux binary gets Linux paths.
+set -euo pipefail
+
+usage() {
+    sed -n '2,9s/^# \{0,1\}//p' "$0"
+}
+
+find_exe() {
+    if [[ -n ${SUPREME_EXE:-} ]]; then
+        echo "$SUPREME_EXE"
+        return
+    fi
+    local cache="${XDG_CONFIG_HOME:-$HOME/.config}/supreme/exe-path"
+    if [[ -r $cache ]]; then
+        cat "$cache"
+        return
+    fi
+    local appdata
+    appdata=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')
+    echo "$(wslpath -u "$appdata")/Programs/Supreme/supreme.exe"
+}
+
+to_windows() {
+    local p=$1
+    if [[ -e $p ]]; then
+        wslpath -w "$p"
+    else
+        # wslpath needs an existing path: convert the folder, append the name.
+        printf '%s\\%s\n' "$(wslpath -w "$(dirname "$p")")" "$(basename "$p")"
+    fi
+}
+
+exe=$(find_exe)
+if [[ ! -x $exe ]]; then
+    echo "supreme: $exe not found; run scripts/install-wsl.sh" >&2
+    exit 1
+fi
+
+args=()
+for arg in "$@"; do
+    case $arg in
+        -h | --help) usage; exit 0 ;;
+        -a | --add) args+=("$arg") ;;
+        -v | --version) exec "$exe" --version ;;
+        -*) echo "supreme: unknown option $arg" >&2; usage >&2; exit 2 ;;
+        *)
+            path=$(realpath -m -- "$arg")
+            [[ $exe == *.exe ]] && path=$(to_windows "$path")
+            args+=("$path")
+            ;;
+    esac
+done
+
+# Start detached so the shell is free, like subl.
+nohup "$exe" "${args[@]}" >/dev/null 2>&1 &
+disown

@@ -1,28 +1,75 @@
-mod section;
-mod model;
+// Release builds on Windows are GUI apps: no console window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use druid::{AppLauncher, LocalizedString, WindowDesc, PlatformError};
+mod app;
+mod document;
+mod ipc;
+mod tree;
 
-use section::app;
-use model::app as app_model;
+use std::path::PathBuf;
+use std::sync::mpsc;
 
 const WINDOW_TITLE: &str = "Sup?!";
-const WINDOW_WIDTH: f64 = 800.0;
-const WINDOW_HEIGHT: f64 = 600.0;
 
-pub fn main() -> Result<(), PlatformError> {
-    let window = WindowDesc::new(app::build_app)
-        .title(LocalizedString::new("window_title").with_placeholder(WINDOW_TITLE))
-        .window_size((WINDOW_WIDTH, WINDOW_HEIGHT));
+const USAGE: &str = "\
+Supreme — my own text editor
 
-    let app_state: app_model::AppState = app_model::AppState {
-        app_title: "Sup?!".into()
+Usage: supreme [-a] [PATH...]
+
+  PATH        folder to show in the sidebar, or file to open in a tab
+              (a file that does not exist yet opens as a new, empty file)
+  -a, --add   add PATHs to the running window instead of opening a new one
+  -h, --help  show this help
+  -v, --version
+";
+
+fn main() -> eframe::Result {
+    let mut add = false;
+    let mut paths = Vec::new();
+    for arg in std::env::args_os().skip(1) {
+        match arg.to_str() {
+            Some("-a" | "--add") => add = true,
+            Some("-h" | "--help") => {
+                print!("{USAGE}");
+                return Ok(());
+            }
+            Some("-v" | "--version") => {
+                println!("supreme {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            Some(s) if s.starts_with('-') && s.len() > 1 => {
+                eprint!("unknown option {s}\n\n{USAGE}");
+                std::process::exit(2);
+            }
+            _ => {
+                let p = PathBuf::from(arg);
+                paths.push(std::path::absolute(&p).unwrap_or(p));
+            }
+        }
+    }
+
+    if add && ipc::send(&paths) {
+        return Ok(());
+    }
+
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title(WINDOW_TITLE)
+            .with_inner_size([1000.0, 700.0])
+            .with_min_inner_size([400.0, 300.0]),
+        ..Default::default()
     };
 
-    AppLauncher::with_window(window)
-        .use_simple_logger() // Debug Propouse
-        .launch(app_state)
-        .expect("Failed to launch application");
-
-    Ok(())
+    eframe::run_native(
+        WINDOW_TITLE,
+        options,
+        Box::new(move |cc| {
+            let (tx, rx) = mpsc::channel();
+            let ctx = cc.egui_ctx.clone();
+            if let Err(e) = ipc::listen(tx, move || ctx.request_repaint()) {
+                eprintln!("supreme: -a will not reach this window: {e}");
+            }
+            Ok(Box::new(app::Supreme::new(cc, paths, rx)))
+        }),
+    )
 }
