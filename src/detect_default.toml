@@ -1,0 +1,243 @@
+# Supreme's built-in rules for guessing a language from text alone.
+# Same format as the user's detect.toml (see its template for the details).
+# Each matching pattern adds its weight w (negative weights count against).
+# Patterns are Rust regexes (linear time): (?m) makes ^ and $ work per line.
+
+min_score = 6
+margin = 1.5
+
+[[rule]]
+language = "PHP"
+patterns = [
+  { re = '''<\?php''', w = 10 },
+  { re = '''\$this->''', w = 4 },
+  { re = '''\$[A-Za-z_]\w*\s*->''', w = 3 },
+  { re = '''function\s+\w+\s*\(\s*(\??\w+\s+)?\$''', w = 4 },
+  { re = '''\$[A-Za-z_]\w*\s*=[^=]''', w = 2 },
+  { re = '''(?m)^\s*echo\s''', w = 2 },
+  { re = '''(?m)^\s*namespace\s+[\w\\]+;''', w = 4 },
+  { re = '''(?m)^\s*use\s+\w+(\\\w+)+;''', w = 4 },
+]
+
+[[rule]]
+language = "JavaScript"
+patterns = [
+  { re = '''\b(const|let|var)\s+\w+\s*=''', w = 2 },
+  { re = '''=>''', w = 1 },
+  { re = '''console\.\w+\(''', w = 4 },
+  { re = '''\brequire\(['"]''', w = 3 },
+  { re = '''(?m)^\s*import\s.+\sfrom\s+['"]''', w = 3 },
+  { re = '''\b(document|window)\.\w+''', w = 3 },
+  { re = '''\bfunction\s*\w*\s*\([^$:)]*\)\s*\{''', w = 2 },
+  { re = '''module\.exports|(?m)^\s*export\s+(default|const|function|class)\b''', w = 3 },
+  { re = '''===|!==''', w = 2 },
+  { re = '''\$\{[^}]+\}`|`[^`]*\$\{''', w = 2 },
+]
+
+[[rule]]
+language = "TypeScript"
+patterns = [
+  { re = ''':\s*(string|number|boolean|void|any|unknown|never)(\[\])?\b''', w = 4 },
+  { re = '''(?m)^\s*(export\s+)?interface\s+\w+''', w = 5 },
+  { re = '''(?m)^\s*(export\s+)?type\s+\w+(<[^>]*>)?\s*=''', w = 4 },
+  { re = '''\b(public|private|protected|readonly)\s+\w+\s*[:?]''', w = 3 },
+  { re = '''\b(const|let)\s+\w+\s*:\s*[\w<\[]''', w = 4 },
+  { re = '''\bas\s+(string|number|const|unknown)\b''', w = 3 },
+  { re = '''(?m)^\s*import\s.+\sfrom\s+['"]''', w = 2 },
+  { re = '''\b(const|let)\s+\w+\s*=''', w = 1 },
+  { re = '''console\.\w+\(''', w = 2 },
+]
+
+[[rule]]
+language = "Python"
+patterns = [
+  { re = '''(?m)^\s*def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:\s*$''', w = 5 },
+  { re = '''(?m)^\s*from\s+[\w.]+\s+import\s''', w = 4 },
+  { re = '''(?m)^\s*import\s+[\w.]+(\s+as\s+\w+)?\s*$''', w = 2 },
+  { re = '''\bself\.\w+''', w = 2 },
+  { re = '''(?m)^\s*(if|elif|for|while|with|try|except|class)\b[^{};]*:\s*$''', w = 3 },
+  { re = '''\b(None|True|False)\b''', w = 1 },
+  { re = '''__name__|__init__|__main__''', w = 4 },
+  { re = '''\bprint\(''', w = 1 },
+]
+
+[[rule]]
+language = "Rust"
+patterns = [
+  { re = '''\bfn\s+\w+\s*(<[^>]*>)?\s*\(''', w = 4 },
+  { re = '''\blet\s+mut\b''', w = 5 },
+  { re = '''(?m)^\s*impl\b''', w = 4 },
+  { re = '''\bpub(\(crate\))?\s+(fn|struct|enum|mod|use|trait|const)\b''', w = 4 },
+  { re = '''\b(println|format|vec|assert_eq|panic|write)!\(''', w = 4 },
+  { re = '''(?m)^\s*use\s+[\w:]+(::\{[^}]*\})?;''', w = 3 },
+  { re = '''&mut\s|&self\b|->\s*(Self|Result|Option|Vec|String)\b''', w = 3 },
+  { re = '''#\[(derive|test|cfg)''', w = 5 },
+]
+
+[[rule]]
+language = "Go"
+patterns = [
+  { re = '''(?m)^package\s+\w+\s*$''', w = 6 },
+  { re = '''(?m)^func\s''', w = 5 },
+  { re = ''':=''', w = 2 },
+  { re = '''\bfmt\.\w+\(''', w = 4 },
+  { re = '''(?m)^import\s+\(''', w = 3 },
+  { re = '''\berr\s*!=\s*nil\b''', w = 5 },
+]
+
+[[rule]]
+language = "Java"
+patterns = [
+  { re = '''(?m)^\s*package\s+[\w.]+;''', w = 5 },
+  { re = '''(?m)^\s*import\s+(static\s+)?[\w.]+(\.\*)?;''', w = 4 },
+  { re = '''\b(public|private|protected)\s+(static\s+)?(final\s+)?(class|void|int|String|boolean|long)\b''', w = 4 },
+  { re = '''System\.(out|err)\.print''', w = 6 },
+  { re = '''@(Override|Autowired|Test|Entity)\b''', w = 4 },
+  { re = '''String\[\]\s+\w+''', w = 4 },
+]
+
+[[rule]]
+language = "C#"
+patterns = [
+  { re = '''(?m)^\s*using\s+[\w.]+;''', w = 5 },
+  { re = '''(?m)^\s*namespace\s+[\w.]+\s*[{;]?\s*$''', w = 3 },
+  { re = '''Console\.Write''', w = 6 },
+  { re = '''\b(public|private|internal)\s+(static\s+)?(async\s+)?(void|Task|string|int|bool)\b''', w = 3 },
+  { re = '''\{\s*get;\s*(set;)?\s*\}''', w = 6 },
+  { re = '''\bvar\s+\w+\s*=\s*new\b''', w = 2 },
+]
+
+[[rule]]
+language = "C"
+patterns = [
+  { re = '''(?m)^\s*#include\s*<[\w./]+\.h>''', w = 5 },
+  { re = '''\bprintf\s*\(''', w = 3 },
+  { re = '''\bint\s+main\s*\(''', w = 3 },
+  { re = '''\b(malloc|calloc|free|sizeof)\s*\(''', w = 3 },
+  { re = '''\bstruct\s+\w+\s*\{''', w = 2 },
+]
+
+[[rule]]
+language = "C++"
+patterns = [
+  { re = '''(?m)^\s*#include\s*<(iostream|vector|string|memory|map|algorithm|unordered_map)>''', w = 6 },
+  { re = '''\bstd::''', w = 5 },
+  { re = '''\bcout\s*<<|\bcin\s*>>''', w = 4 },
+  { re = '''(?m)^\s*template\s*<''', w = 5 },
+  { re = '''\bnullptr\b''', w = 4 },
+  { re = '''\bint\s+main\s*\(''', w = 2 },
+]
+
+[[rule]]
+language = "Ruby"
+patterns = [
+  { re = '''(?m)^\s*def\s+\w+[?!]?(\(.*\))?\s*$''', w = 4 },
+  { re = '''(?m)^\s*end\s*$''', w = 3 },
+  { re = '''(?m)^\s*require(_relative)?\s+['"]''', w = 4 },
+  { re = '''\bputs\s''', w = 4 },
+  { re = '''\bdo\s*\|\w+(,\s*\w+)*\|''', w = 5 },
+  { re = '''(?m)^\s*class\s+\w+\s*<\s*\w+''', w = 4 },
+  { re = '''\battr_(reader|accessor|writer)\b''', w = 5 },
+]
+
+[[rule]]
+language = "Lua"
+patterns = [
+  { re = '''(?m)^\s*local\s+\w+\s*=''', w = 4 },
+  { re = '''(?m)^\s*local\s+function\b''', w = 5 },
+  { re = '''(?m)^\s*(if|elseif)\s[^;]+\sthen\s*$''', w = 3 },
+  { re = '''~=''', w = 3 },
+  { re = '''\b(i?pairs)\(''', w = 5 },
+  { re = '''(?m)^\s*end\s*$''', w = 2 },
+]
+
+[[rule]]
+language = "HTML"
+patterns = [
+  { re = '''(?i)<!doctype\s+html''', w = 10 },
+  { re = '''(?i)<html\b''', w = 4 },
+  { re = '''(?i)<(head|body|div|span|p|a|ul|ol|li|table|script|link|meta|section|nav|footer|header|form|input|button)\b[^>]*>''', w = 3 },
+  { re = '''(?i)</(div|span|p|a|li|ul|body|html|head|section|table|td|tr|form|button)>''', w = 3 },
+]
+
+[[rule]]
+language = "XML"
+patterns = [
+  { re = '''^\s*<\?xml\s''', w = 10 },
+  { re = '''xmlns(:\w+)?=''', w = 5 },
+  { re = '''</[\w-]+:[\w-]+>''', w = 3 },
+  { re = '''(?m)^\s*<([\w-]+)>[^<\n]*</[\w-]+>\s*$''', w = 3 },
+]
+
+[[rule]]
+language = "CSS"
+patterns = [
+  { re = '''(?m)^[ \t]*[.#]?[\w-][\w \t.#:,>+~="\[\]-]{0,80}\{[ \t]*$''', w = 2 },
+  { re = '''(?m)^\s*(color|background(-color)?|margin|padding|font(-size|-family|-weight)?|display|border(-radius)?|width|height|position|top|left|right|bottom|flex|grid|text-align|z-index|opacity)\s*:\s*[^;{}]+;\s*$''', w = 5 },
+  { re = '''@(media|import|keyframes|font-face)\b''', w = 4 },
+  { re = '''!important''', w = 3 },
+  { re = '''\b\d+(px|em|rem|vh|vw)\b''', w = 2 },
+]
+
+[[rule]]
+language = "JSON"
+patterns = [
+  { check = "json", w = 12 },
+]
+
+[[rule]]
+language = "YAML"
+patterns = [
+  { re = '''(?m)^---\s*$''', w = 3 },
+  { re = '''(?m)^[\w-]+:\s*$''', w = 2 },
+  { re = '''(?m)^\s+[\w-]+:\s+\S''', w = 2 },
+  { re = '''(?m)^\s*-\s+[\w-]+:\s''', w = 3 },
+  { re = '''(?m)^[\w-]+:\s+\S''', w = 2 },
+  { re = '''(?m)[;{}]\s*$''', w = -4 },
+]
+
+[[rule]]
+language = "TOML"
+patterns = [
+  { re = '''(?m)^\[[\w.\-" ]+\]\s*$''', w = 4 },
+  { re = '''(?m)^\[\[[\w.\-]+\]\]\s*$''', w = 6 },
+  { re = '''(?m)^[\w.-]+\s+=\s+("|'|\d|true\b|false\b|\[|\{)''', w = 3 },
+]
+
+[[rule]]
+language = "SQL"
+patterns = [
+  { re = '''(?is)^\s*select\b.+?\bfrom\b''', w = 6 },
+  { re = '''(?im)^\s*(insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+(table|index|view)|alter\s+table|drop\s+table)\b''', w = 6 },
+  { re = '''(?i)\b(where|inner join|left join|group by|order by|having)\b''', w = 2 },
+  { re = '''(?i)\bvarchar\b|\bprimary key\b''', w = 4 },
+]
+
+[[rule]]
+language = "Bourne Again Shell (bash)"
+patterns = [
+  { re = '''^#!.*\b(ba|z)?sh\b''', w = 10 },
+  { re = '''(?m)^\s*(if|while)\s+\[\[?\s''', w = 5 },
+  { re = '''(?m)^\s*(fi|done|esac)\s*$''', w = 4 },
+  { re = '''(?m)^\s*(echo|export|cd|mkdir|grep|sudo|apt(-get)?|curl|chmod|source)\s''', w = 2 },
+  { re = '''\$\{\w+(:-[^}]*)?\}|\$\(''', w = 3 },
+  { re = '''(?m)^\s*\w+=\S''', w = 2 },
+]
+
+[[rule]]
+language = "Markdown"
+patterns = [
+  { re = '''(?m)^#{1,6}\s+\S''', w = 3 },
+  { re = '''(?m)^```''', w = 4 },
+  { re = '''\[[^\]\n]+\]\([^)\s]+\)''', w = 3 },
+  { re = '''(?m)^\s*[-*+]\s+\S''', w = 1 },
+  { re = '''\*\*[^*\n]+\*\*''', w = 2 },
+  { re = '''(?m)^>\s''', w = 2 },
+]
+
+[[rule]]
+language = "Dockerfile"
+patterns = [
+  { re = '''(?m)^FROM\s+[\w./-]+(:[\w.-]+)?(@sha256:\w+)?(\s+AS\s+\w+)?\s*$''', w = 6 },
+  { re = '''(?m)^(RUN|COPY|ADD|WORKDIR|EXPOSE|ENV|CMD|ENTRYPOINT|ARG)\s''', w = 3 },
+]

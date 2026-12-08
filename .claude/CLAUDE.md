@@ -10,7 +10,10 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `src/main.rs` | CLI parsing (`[-a] [PATH...]`), single-instance handoff, eframe launch |
 | `src/app.rs` | `Supreme` app state and all UI: menu, sidebar, tabs, editor, status bar, modal dialogs |
 | `src/document.rs` | `Document`: one buffer (path, text, saved hash, cursor line/col) |
-| `src/highlight.rs` | `Syntaxes` (syntect + two-face grammars, the Supreme Night theme, language detection by file name then first line) and `Cache` (per-line highlighting state) |
+| `src/highlight.rs` | `Syntaxes` (grammars incl. the user's `syntaxes/`, the theme built from `theme.toml`, `languages.toml` rules, `detect()`) and `Cache` (per-line highlighting state, `scopes_at`) |
+| `src/detect.rs` | `Detector`: guesses a language from text with weighted regex rules; built-ins in `src/detect_default.toml`, user's in `detect.toml` |
+| `src/config.rs` | Config folder (`SUPREME_CONFIG`, `%APPDATA%\supreme`, `~/.config/supreme`), file templates, `State` (`state.toml`: languages set by hand), `Watch` (mtime polling), `glob` |
+| `src/palette.rs` | Command palette UI, `Command` enum, fuzzy `score`/`filter` |
 | `src/tree.rs` | `Node`: lazily read folder tree (dirs first, `.git` hidden) |
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
@@ -19,11 +22,16 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `assets/` | Logo: `icon.png` (1024 px app icon), `mark.png`, `wordmark-{light,dark}.png`; `icon-256.png` is embedded as the window icon |
 | `scripts/make-icons.sh` | Regenerates `icon-256.png`, `windows/supreme.ico` and `windows/supreme.res` from `icon.png` (Pillow + `zig rc`) |
 | `scripts/sup` | WSL launcher (`sup`), like `subl`: converts paths with `wslpath -w`, starts the exe detached |
+| `scripts/ui-drive.py` | Drives the Linux build through XTEST (typing, shortcuts, screenshots) for UI checks |
 
 ## How the app works
 
 - **Highlighting:** each `Document` has a `language` (with its `Source`) and a `highlight::Cache`. The editor's layouter calls `Cache::update` with an 8 ms budget per frame, then `Cache::layout`. `update` keeps unchanged lines at the top and bottom, re-highlights from the first changed line, and stops once a line starts in the same parser state as before. The invariant, tested in `incremental_matches_fresh_after_edits`: after any edit the cache equals a fresh highlight. Timing (release, 10,000 lines): about 1.3 ms per keystroke, 287 ms for a full first pass (spread over frames), 3 ms to build the layout. Run it with `cargo test --release -- --ignored --nocapture timing`.
-- Languages are chosen when a tab opens, after Save As, and whenever the first line changes in a buffer whose file name didn't decide it.
+- **Language order** (`Syntaxes::detect`): forced (palette "Set Syntax", stored per file in `state.toml`) → `languages.toml` → file name → first line → content guess → Plain Text. `Language::is_settled()` (forced, config, file name) means edits can't change it. Otherwise a first-line change re-detects at once and other edits re-detect 400 ms after typing stops (`Document::detect_due`).
+- **Content guess:** each matching pattern adds its weight; the winner needs ≥ `min_score` (6) and ≥ `margin` (1.5×) the runner-up, and 3+ non-empty lines. Patterns use the `regex` crate (linear time) so a user rule can't hang the UI. Measured: ~7 ms for 20 KB in release. `detect::tests::CORPUS` is the regression set; add a snippet there when a guess goes wrong.
+- **Config:** `Syntaxes::load(Some(dir))` never fails; problems are collected in `syntaxes.problems` (shown in the status bar and the Problems dialog) and the bad part is skipped. `config::Watch` polls mtimes once a second; `Supreme::reload` rebuilds everything, and `Cache` notices a new load through its generation number.
+- **Theme overrides:** syntect keeps the first rule on a score tie, so user `[scopes]` rules are placed first, latest first. `shadow()` strips the user-set properties from base rules for narrower scopes inside a user single-scope selector, so `"string" = …` beats the base's `string.quoted.double`. Tests: `theme_toml_overrides_base_and_editor_colours`, `later_user_rule_wins_a_tie`.
+- egui's `consume_shortcut` ignores extra Shift/Alt, so check the most specific shortcut first (Ctrl+Alt+Shift+P before Ctrl+Shift+P before Ctrl+P; Ctrl+Shift+S before Ctrl+S).
 - Text shown in egui's proportional font (tabs, menus) must use glyphs Ubuntu-Light has: `•` works, `●` shows as a box on Windows.
 
 - UI code never mutates state while drawing: it pushes `Action`s, applied after the panels in `update()`. Follow that pattern for new UI.
@@ -46,7 +54,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 
 ```bash
 cargo run -- .                  # Linux build (WSLg)
-cargo test                      # unit tests in document.rs, tree.rs, app.rs
+cargo test                      # unit tests in every module (detect corpus, theme overrides, cache, palette ranking…)
 cargo clippy                    # must stay warning-free
 scripts/build-windows.sh        # → target/x86_64-pc-windows-gnu/release/supreme.exe
 scripts/install-wsl.sh          # build + install exe + link launcher
@@ -54,9 +62,14 @@ scripts/install-wsl.sh          # build + install exe + link launcher
 
 ## Verifying UI changes
 
-- Linux: `WAYLAND_DISPLAY= ./target/debug/supreme <path> &` then `import -window "<title>" shot.png`. The window title is `<file> — Sup?!`.
-- Windows: there is no xdotool. Capture only the Supreme window's rectangle with PowerShell (`GetWindowRect` + `CopyFromScreen`), never the full screen.
-- Typing and saving can't be automated here. Say so instead of claiming they were tested.
+- Linux (preferred): start the X11 build with a throwaway config, then drive it:
+  ```bash
+  SUPREME_CONFIG=/tmp/sup-cfg WAYLAND_DISPLAY= ./target/debug/supreme <path> &
+  .local-venv/bin/python scripts/ui-drive.py OUTDIR key:ctrl+n "type:<?php\necho 1;\n" key:ctrl+shift+p type:php key:Return shot:after
+  ```
+  It types, sends shortcuts and screenshots only the Supreme window. Stop it with `pkill -x supreme` (not `pkill -f`, which matches your own shell).
+- Windows: capture only the Supreme window's rectangle with PowerShell (`GetWindowRect` + `CopyFromScreen`), never the full screen; SendKeys can type. Both fail while the screen is locked (`LogonUI` running). Close with `taskkill.exe /F /IM supreme.exe` after typing tests (unsaved buffers block a normal close).
+- Always test with `SUPREME_CONFIG` set to a temp folder, never the user's real config.
 
 ## Conventions
 

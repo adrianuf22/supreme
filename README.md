@@ -18,8 +18,11 @@ with a `subl`-style launcher for WSL.
 - **Editing:** monospace editor with line numbers and no line wrapping.
 - **Saving:** Save and Save As. Unsaved tabs show a `•` (and the window title a `●`), which clears if you undo back to the saved text.
 - **No lost work:** asks before closing a tab or quitting with unsaved changes.
-- **Syntax highlighting:** 194 languages (Sublime Text's grammar format, via syntect). The language comes from the file name, or from the first line when that doesn't decide it (`<?php`, `#!/usr/bin/env node`), so even an unsaved buffer gets colours as you type. The default theme is "Supreme Night", from the logo's colours.
-- **Status bar:** file path, save and error messages, cursor line and column, and the language with how it was chosen (`PHP · file name`, `JavaScript · first line`).
+- **Syntax highlighting:** 194 languages (Sublime Text's grammar format, via syntect), plus your own grammars. The default theme is "Supreme Night", from the logo's colours; about 30 others are built in.
+- **Knows the language without a file name:** a pasted or untitled buffer gets its language from the first line (`<?php`, `#!/usr/bin/env node`) or, once you pause typing, from what the text looks like (PHP, JavaScript, TypeScript, Python, Rust, Go, Java, C#, C, C++, Ruby, Lua, HTML, XML, CSS, JSON, YAML, TOML, SQL, shell, Markdown, Dockerfile). When it isn't sure it stays Plain Text.
+- **Command palette** (Ctrl+Shift+P): fuzzy search over every command. Type `set syntax php` (or just `php`) to force a language, like Sublime. A language you set is remembered for that file.
+- **Make it yours:** colours, which language a file opens as, and the guessing rules are plain TOML files that apply as soon as you save them. See [Customising](#customising).
+- **Status bar:** file path, save and error messages, cursor line and column, and the language with how it was chosen (`PHP · file name`, `Python · guessed`, `Markdown · set by you`). Click the language to change it.
 - **One window:** `sup -a PATH` sends files and folders to the window that's already open.
 
 ## Install
@@ -71,6 +74,52 @@ starts the editor in the background, so the shell stays free. Set
 | Ctrl+W | Close tab (or middle-click the tab) |
 | Ctrl+PageDown / Ctrl+PageUp | Next / previous tab |
 | Ctrl+Q | Quit |
+| Ctrl+Shift+P | Command palette (Ctrl+P opens it too, until there is a "go to file") |
+| Ctrl+Alt+Shift+P | Show the scope names under the cursor (for writing theme rules) |
+
+In the palette: type to filter, ↑/↓ to choose, Enter to run, Esc to close.
+
+## Customising
+
+Everything lives in one folder:
+
+- Windows: `%APPDATA%\supreme`
+- Linux: `~/.config/supreme` (or `$XDG_CONFIG_HOME/supreme`)
+- Anywhere: set `SUPREME_CONFIG` to a folder
+
+Open it with **Preferences → Open Config Folder**. Each file is created from a
+commented template the first time you open it from the Preferences menu or the
+palette. Save a file and Supreme reloads it; a mistake is reported in the
+status bar (click it for the list) and the rest still applies.
+
+| File | What it sets |
+|------|--------------|
+| `theme.toml` | `base` theme, `[editor]` colours (background, caret, selection, line numbers), `[scopes]` colours for any syntax scope |
+| `languages.toml` | `[extensions]` (`h = "C++"`) and `[files]` patterns (`"Jenkinsfile" = "Groovy"`) that beat the built-in choice |
+| `detect.toml` | Your own rules for guessing a language from text; can add to, replace or turn off the built-in ones |
+| `syntaxes/` | Extra `.sublime-syntax` grammars, e.g. copied from a Sublime package |
+| `state.toml` | Written by Supreme: the languages you set by hand, per file |
+
+A `theme.toml` example:
+
+```toml
+base = "Supreme Night"     # or "Dracula", "Nord", "Monokai Extended", "Blackboard.tmTheme" (a file in this folder)
+
+[editor]
+caret = "#FFD27A"
+
+[scopes]
+"comment"            = { fg = "#7D80A0", italic = true }
+"string"             = "#8EF0C8"
+"source.php keyword" = "#FF8A8A"
+```
+
+A rule for `string` recolours every kind of string, beating the base theme's
+more specific rules. To find a scope name, put the cursor on the text and press
+Ctrl+Alt+Shift+P. **Theme: …** in the palette switches `base` for you.
+
+The language is chosen in this order: set by you → `languages.toml` → file
+name → first line → guessed from the text → Plain Text.
 
 ## Development
 
@@ -109,9 +158,11 @@ If no window answers, it opens a new one.
 
 - UTF-8 text files only; other files refuse to open.
 - Add Folder and Save As take a typed path (`~` works). There is no native file dialog yet.
-- No search or session restore yet. You can't yet pick the language by hand or change the colours (a command palette and theme files are planned).
+- No search or session restore yet.
 - Very large files (several MB) get slow to edit; files over 2 MB are shown without colours.
-- Bold in themes isn't shown: the editor font has no bold style.
+- Bold in themes isn't shown: the editor font has no bold style. Background colours of individual scopes aren't shown either.
+- Themes in Sublime's newer `.sublime-color-scheme` format can't be used as a base; `.tmTheme` files can.
+- Guessing needs at least 3 non-empty lines and only reads the first 20 KB.
 - Opening WSL files from the Windows build goes through `\\wsl.localhost`, which is slower for big folders.
 
 ## License

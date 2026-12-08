@@ -3,6 +3,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::highlight;
 
@@ -17,7 +18,13 @@ pub struct Document {
     pub column: usize,
     /// True until the editor has placed the cursor at the start.
     pub fresh: bool,
+    /// Cursor as a char index into the text.
+    pub cursor: usize,
     pub language: highlight::Language,
+    /// A language set by hand with "Set Syntax", if any.
+    pub forced: Option<String>,
+    /// When to guess the language again after an edit (debounced).
+    pub detect_due: Option<Instant>,
     pub highlight: highlight::Cache,
 }
 
@@ -31,7 +38,10 @@ impl Document {
             line: 1,
             column: 1,
             fresh: true,
+            cursor: 0,
             language: highlight::Language::plain(),
+            forced: None,
+            detect_due: None,
             highlight: highlight::Cache::default(),
         }
     }
@@ -46,17 +56,7 @@ impl Document {
         let text = String::from_utf8(bytes).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, "not a UTF-8 text file")
         })?;
-        Ok(Self {
-            id,
-            path: Some(path.to_path_buf()),
-            saved_hash: hash(&text),
-            text,
-            line: 1,
-            column: 1,
-            fresh: true,
-            language: highlight::Language::plain(),
-            highlight: highlight::Cache::default(),
-        })
+        Ok(Self { path: Some(path.to_path_buf()), saved_hash: hash(&text), text, ..Self::untitled(id) })
     }
 
     pub fn name(&self) -> String {
@@ -91,6 +91,7 @@ impl Document {
 
     /// Updates line/column from a char index into the text.
     pub fn set_cursor(&mut self, char_index: usize) {
+        self.cursor = char_index;
         let (line, column) = line_column(&self.text, char_index);
         self.line = line;
         self.column = column;
