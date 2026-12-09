@@ -37,18 +37,31 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 short=${version%%-*}
 
 app="$out/Supreme.app"
-rm -rf "$app"
+
+# Replace a previous build. The path always ends in /Supreme.app (set just
+# above), and it's only removed when it really is an app bundle (it has
+# Contents/Info.plist), so a typo in OUT_DIR can't delete anything else.
+if [[ -e $app ]]; then
+    if [[ $app != */Supreme.app || ! -f $app/Contents/Info.plist ]]; then
+        echo "bundle-macos: $app doesn't look like a Supreme.app; not touching it" >&2
+        exit 1
+    fi
+    rm -rf -- "$app"
+fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/supreme"
 
-iconset=$(mktemp -d "${TMPDIR:-/tmp}/supreme-icon.XXXXXX")/supreme.iconset
-mkdir -p "$iconset"
+# The icon's sizes are made in a fresh folder from mktemp, which is the only
+# thing the rm below removes.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/supreme-icon.XXXXXX")
+iconset="$tmp/supreme.iconset"
+mkdir "$iconset"
 for s in 16 32 128 256 512; do
     sips -z "$s" "$s" assets/icon.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
     sips -z $((s * 2)) $((s * 2)) assets/icon.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/supreme.icns"
-rm -rf "$(dirname "$iconset")"
+rm -rf -- "$tmp"
 
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -6,12 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=$PWD
 
-scripts/bundle-macos.sh target/macos
-
+# Builds straight into ~/Applications. bundle-macos.sh replaces a previous
+# install only if it is a Supreme.app bundle.
+scripts/bundle-macos.sh "$HOME/Applications"
 app="$HOME/Applications/Supreme.app"
-mkdir -p "$HOME/Applications"
-rm -rf "$app"
-cp -R target/macos/Supreme.app "$app"
 
 config="${XDG_CONFIG_HOME:-$HOME/.config}/supreme"
 mkdir -p "$config"
