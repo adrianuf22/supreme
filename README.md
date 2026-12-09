@@ -11,6 +11,8 @@ with a `subl`-style launcher for WSL.
 
 > **Status:** `0.1.0-beta.3`, the third MVP beta. Expect rough edges.
 
+**Website and live demo: [reisraff.github.io/supreme](https://reisraff.github.io/supreme/)**. Try the editor, the palette and the terminals in your browser.
+
 ![Supreme with a project open and two terminal sessions](docs/images/editor.png)
 
 ## Features

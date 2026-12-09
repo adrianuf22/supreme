@@ -44,6 +44,8 @@ sup -a README.md
 - Right-click a file or folder for **New File**, **New Folder**, **Delete**,
   **Refresh Folder**, **Find in Folder** and **Open Terminal Here**.
 - Right-click a top folder to remove it from the sidebar.
+- Right-click the empty space below the folders for **Add Folder to
+  Workspace…**, the same as **File → Add Folder** (Ctrl+O).
 - The **TERMINALS** section at the bottom lists terminal sessions (see
   [Terminals](#terminals)).
 

@@ -1291,6 +1291,7 @@ impl Supreme {
                     if ui.button("Add Folder…").clicked() {
                         actions.push(Action::OpenFolder);
                     }
+                    empty_space_menu(ui, actions);
                 } else {
                     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                         for (i, root) in self.roots.iter_mut().enumerate() {
@@ -1314,6 +1315,7 @@ impl Supreme {
                                     }
                                 });
                         }
+                        empty_space_menu(ui, actions);
                     });
                 }
             });
@@ -2133,6 +2135,21 @@ fn tree_node(ui: &mut egui::Ui, node: &mut Node, active: Option<&Path>, actions:
 
 /// Right-click menu of a sidebar entry. New entries and searches go in the
 /// folder itself, or in a file's folder.
+/// Right-click on the sidebar's empty space below the folders.
+fn empty_space_menu(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    let mut rest = ui.available_rect_before_wrap();
+    rest.min.y = ui.cursor().top();
+    if rest.height() < 1.0 || rest.width() < 1.0 {
+        return;
+    }
+    ui.interact(rest, ui.id().with("sidebar-empty"), egui::Sense::click()).context_menu(|ui| {
+        if ui.button("Add Folder to Workspace…").clicked() {
+            actions.push(Action::OpenFolder);
+            ui.close_menu();
+        }
+    });
+}
+
 fn entry_menu(ui: &mut egui::Ui, path: &Path, is_dir: bool, is_root: bool, actions: &mut Vec<Action>) {
     let dir = if is_dir { path.to_path_buf() } else { path.parent().map(Path::to_path_buf).unwrap_or_default() };
     let mut item = |ui: &mut egui::Ui, label: &str, action: Action| {
