@@ -228,7 +228,12 @@ impl FindBar {
 
         if self.show_replace && self.folder.is_none() {
             ui.horizontal(|ui| {
-                ui.add_space(54.0);
+                // Invisible copies of the toggles keep this field under the find field.
+                ui.scope_builder(egui::UiBuilder::new().invisible(), |ui| {
+                    let (mut case, mut regex) = (self.query.case_sensitive, self.query.regex);
+                    toggle(ui, &mut case, "Aa", "");
+                    toggle(ui, &mut regex, ".*", "");
+                });
                 let input = ui.add(egui::TextEdit::singleline(&mut self.replace).desired_width(field_width).hint_text("Replace with"));
                 self.handle_focus(ui, &input, Focus::Replace);
                 escaped |= escape && input.lost_focus();
