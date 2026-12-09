@@ -133,7 +133,12 @@ pub fn show(
     let rect = ui.available_rect_before_wrap();
     ui.advance_cursor_after_rect(rect);
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    if take_focus || response.clicked() || response.drag_started() || response.secondary_clicked() {
+    if take_focus
+        || response.is_pointer_button_down_on()
+        || response.clicked()
+        || response.drag_started()
+        || response.secondary_clicked()
+    {
         response.request_focus();
     }
     let focused = response.has_focus();
@@ -142,6 +147,10 @@ pub fn show(
         // Tab, arrows and Esc belong to the shell, not to egui's focus moves.
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
+        });
+        // Allow IME / dead keys (e.g. ~, ^) to commit into the terminal.
+        ui.ctx().output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: rect });
         });
     }
 
@@ -209,10 +218,20 @@ pub fn show(
                     engine.write(text.into_bytes());
                     scroll_bottom(engine);
                 }
+                egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    engine.write(text.into_bytes());
+                    scroll_bottom(engine);
+                }
                 egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.mac_cmd => {
+                    // On macOS, Option (alt) types symbols like ~, @, [, { and dead keys.
+                    let key_mods = if cfg!(target_os = "macos") && modifiers.alt && !modifiers.ctrl {
+                        egui::Modifiers { alt: false, ..modifiers }
+                    } else {
+                        modifiers
+                    };
                     let app_cursor = mode.contains(TermMode::APP_CURSOR);
-                    if let Some(bytes) = keys::encode(key, modifiers, app_cursor) {
-                        state.skip_text = modifiers.alt && !modifiers.ctrl && bytes.first() == Some(&0x1b) && bytes.len() == 2;
+                    if let Some(bytes) = keys::encode(key, key_mods, app_cursor) {
+                        state.skip_text = key_mods.alt && !key_mods.ctrl && bytes.first() == Some(&0x1b) && bytes.len() == 2;
                         if key == Key::PageUp && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
                             engine.term.lock().scroll_display(Scroll::PageUp);
                         } else if key == Key::PageDown && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
@@ -546,13 +565,13 @@ fn paint(ui: &egui::Ui, engine: &Engine, theme: &Theme, font: &FontId, origin: P
             fg = theme.background;
         }
         if flags.intersects(Flags::UNDERLINE | Flags::DOUBLE_UNDERLINE | Flags::UNDERCURL | Flags::DOTTED_UNDERLINE | Flags::DASHED_UNDERLINE) {
-            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.5, Stroke::new(1.0, fg));
+            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.5, Stroke::new(1.0_f32, fg));
         }
         if flags.contains(Flags::STRIKEOUT) {
-            painter.hline(cell_rect.x_range(), cell_rect.center().y, Stroke::new(1.0, fg));
+            painter.hline(cell_rect.x_range(), cell_rect.center().y, Stroke::new(1.0_f32, fg));
         }
         if link.is_some_and(|l| l.covers(item.point.line.0, item.point.column.0)) {
-            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.0, Stroke::new(1.5, theme.cursor));
+            painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.0, Stroke::new(1.5_f32, theme.cursor));
         }
         let c = item.cell.c;
         let plain = c.is_ascii_graphic() || c == ' ';
@@ -570,7 +589,7 @@ fn paint(ui: &egui::Ui, engine: &Engine, theme: &Theme, font: &FontId, origin: P
             painter.text(cell_rect.center_top() + Vec2::new(0.0, 0.0), egui::Align2::CENTER_TOP, c, font.clone(), fg);
         }
         if is_cursor && !(focused && cursor.shape == CursorShape::Block) {
-            let stroke = Stroke::new(1.5, theme.cursor);
+            let stroke = Stroke::new(1.5_f32, theme.cursor);
             match cursor.shape {
                 CursorShape::Beam if focused => {
                     painter.vline(cell_rect.left() + 1.0, cell_rect.y_range(), stroke);

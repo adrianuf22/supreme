@@ -57,6 +57,7 @@ const BASH_LAUNCH: &str =
 const ZSH_HOOKS: &str = r#"rm -rf -- "$_SUP_TMP"
 unset _SUP_TMP
 if [ -n "${_SUP_ZDOTDIR+x}" ]; then ZDOTDIR=$_SUP_ZDOTDIR; unset _SUP_ZDOTDIR; else unset ZDOTDIR; fi
+HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
 [ -f "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc"
 __sup_ran=
 __sup_title() { printf '\033]2;__supreme__:%s\007' "$1"; }
@@ -86,7 +87,11 @@ const ZSH_LAUNCH: &str = concat!(
     "'[ -n \"${_SUP_ZDOTDIR+x}\" ] && ZDOTDIR=$_SUP_ZDOTDIR || unset ZDOTDIR' ",
     "'[ -f \"${ZDOTDIR:-$HOME}/.zshenv\" ] && . \"${ZDOTDIR:-$HOME}/.zshenv\"' ",
     "'ZDOTDIR=$_SUP_TMP' > \"$d/.zshenv\"; ",
-    "ZDOTDIR=$d exec zsh -i",
+    "printf '%s\\n' ",
+    "'[ -n \"${_SUP_ZDOTDIR+x}\" ] && ZDOTDIR=$_SUP_ZDOTDIR || unset ZDOTDIR' ",
+    "'[ -f \"${ZDOTDIR:-$HOME}/.zprofile\" ] && . \"${ZDOTDIR:-$HOME}/.zprofile\"' ",
+    "'ZDOTDIR=$_SUP_TMP' > \"$d/.zprofile\"; ",
+    "ZDOTDIR=$d exec zsh -li",
 );
 
 /// `terminal.toml`.
@@ -170,7 +175,7 @@ fn launch_for(settings: &Settings, dir: &Path, windows: bool) -> Launch {
         args.extend(["-c".into(), BASH_LAUNCH.replace("exec bash", &format!("exec {}", sh_quote(&program))), base64(BASH_HOOKS)]);
         hooks = true;
     } else if base == "zsh" && !custom_args && settings.integration {
-        args.extend(["-c".into(), ZSH_LAUNCH.replace("exec zsh", &format!("exec {}", sh_quote(&program))), base64(ZSH_HOOKS)]);
+        args.extend(["-c".into(), ZSH_LAUNCH.replace("exec zsh -li", &format!("exec {} -li", sh_quote(&program))), base64(ZSH_HOOKS)]);
         hooks = true;
     }
     if !windows {
@@ -459,7 +464,7 @@ mod tests {
         let l = launch_for(&s("/bin/zsh"), Path::new("/tmp"), false);
         assert!(l.hooks);
         assert_eq!(l.cwd.as_deref(), Some(Path::new("/tmp")));
-        assert!(l.args[1].contains("exec /bin/zsh -i"));
+        assert!(l.args[1].contains("exec /bin/zsh -li"));
         let l = launch_for(&s("/usr/bin/fish"), Path::new("/tmp"), false);
         assert!(!l.hooks && l.args.is_empty());
         let off = Settings { shell: "bash".into(), integration: false, ..Settings::default() };

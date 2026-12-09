@@ -50,7 +50,7 @@ pub fn cancels_multi(ctx: &egui::Context) -> bool {
 pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -> (bool, bool) {
     let events = ctx.input_mut(|i| {
         let (mine, rest): (Vec<Event>, Vec<Event>) = std::mem::take(&mut i.events).into_iter().partition(|e| match e {
-            Event::Text(_) | Event::Paste(_) | Event::Copy | Event::Cut => true,
+            Event::Text(_) | Event::Ime(egui::ImeEvent::Commit(_)) | Event::Paste(_) | Event::Copy | Event::Cut => true,
             Event::Key { key, pressed: true, .. } => KEYS.contains(key),
             _ => false,
         });
@@ -62,7 +62,7 @@ pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -
     for event in events {
         let before = text.len();
         match event {
-            Event::Text(t) if t != "\n" && t != "\r" => {
+            Event::Text(t) | Event::Ime(egui::ImeEvent::Commit(t)) if t != "\n" && t != "\r" => {
                 multi.insert(text, &t);
                 changed = true;
             }
@@ -179,7 +179,7 @@ pub fn paint_carets(painter: &egui::Painter, rows: &Rows, galley: &Galley, origi
         }
         let r = rows.caret(galley, origin, sel.head);
         if painter.clip_rect().intersects(r.expand(2.0)) {
-            painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(2.0, color));
+            painter.line_segment([r.left_top(), r.left_bottom()], Stroke::new(2.0_f32, color));
         }
     }
 }
