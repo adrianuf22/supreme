@@ -344,6 +344,34 @@ and a random token to a per-user file (`%TEMP%` on Windows, `$XDG_RUNTIME_DIR`
 on Linux). `sup -a` reads that file, sends the token and paths, and exits. If
 no window answers, it opens a new one.
 
+### macOS builds
+
+Two GitHub Actions workflows:
+
+- **CI** (`.github/workflows/ci.yml`) runs `cargo clippy -D warnings` and
+  `cargo test` on Linux and macOS for every pull request and push to `master`,
+  with Rust 1.84, the version the project builds with. A change that breaks
+  the macOS build or its tests shows up here, without a Mac.
+- **macOS build** (`.github/workflows/macos-build.yml`) runs once CI has passed
+  on a push to `master` (never for a pull request), or by hand from the
+  Actions tab. It runs `scripts/bundle-macos.sh --universal` (Apple Silicon and
+  Intel), checks the result, and uploads `Supreme-macos.zip` as an artifact
+  with a build provenance attestation.
+
+To install a build, download the artifact from the run, then check that
+GitHub built it from this repository before opening it:
+
+```bash
+gh attestation verify Supreme-macos.zip -R reisraff/supreme
+unzip Supreme-macos.zip -d ~/Applications
+xattr -dr com.apple.quarantine ~/Applications/Supreme.app
+```
+
+The app is signed ad hoc, not with an Apple Developer ID, and isn't notarized,
+so macOS blocks a downloaded copy until the quarantine flag is removed (or
+until you allow it in System Settings → Privacy & Security).
+`scripts/install-macos.sh` builds on your own Mac and needs none of this.
+
 ### Screenshots
 
 The images in `docs/images/` show a made-up project (`acme-shop`). Retake them

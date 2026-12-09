@@ -51,6 +51,8 @@ scripts/install-macos.sh
 ```
 
 This builds the release binary, bundles `~/Applications/Supreme.app`, and links the `sup` launcher into `~/.local/bin`.
+CI also builds a universal app from every commit on `master`; see
+[docs/FEATURES.md](docs/FEATURES.md#macos-builds) to download and verify it.
 
 ### Linux
 
