@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# WSL launcher for Supreme, in the spirit of Sublime's `subl`.
+# Launcher for Supreme, in the spirit of Sublime's `subl`.
 #
 #   sup                   new window
 #   sup dir file ...      new window with these folders/files
 #   sup -a dir file ...   add to the running window (new one if none)
 #
-# Runs the Windows build by default, converting paths with wslpath.
-# SUPREME_EXE overrides the binary; a Linux binary gets Linux paths.
+# Runs the native binary on macOS/Linux or the Windows build from WSL
+# (converting paths with wslpath). SUPREME_EXE overrides the binary.
 set -euo pipefail
 
 usage() {
@@ -23,9 +23,56 @@ find_exe() {
         cat "$cache"
         return
     fi
-    local appdata
-    appdata=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')
-    echo "$(wslpath -u "$appdata")/Programs/Supreme/supreme.exe"
+    case "$(uname -s)" in
+        Darwin)
+            for candidate in \
+                "$HOME/Applications/Supreme.app/Contents/MacOS/supreme" \
+                "/Applications/Supreme.app/Contents/MacOS/supreme" \
+                "$HOME/.local/bin/supreme"; do
+                if [[ -x $candidate ]]; then
+                    echo "$candidate"
+                    return
+                fi
+            done
+            command -v supreme 2>/dev/null || echo "$HOME/Applications/Supreme.app/Contents/MacOS/supreme"
+            ;;
+        Linux)
+            if grep -qi microsoft /proc/version 2>/dev/null && command -v cmd.exe >/dev/null 2>&1; then
+                local appdata
+                appdata=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')
+                echo "$(wslpath -u "$appdata")/Programs/Supreme/supreme.exe"
+            elif [[ -x $HOME/.local/bin/supreme ]]; then
+                echo "$HOME/.local/bin/supreme"
+            else
+                command -v supreme 2>/dev/null || echo "$HOME/.local/bin/supreme"
+            fi
+            ;;
+        *)
+            command -v supreme 2>/dev/null || echo "supreme"
+            ;;
+    esac
+}
+
+abs_path() {
+    local p=$1
+    if [[ -d $p ]]; then
+        (cd "$p" && pwd -P)
+        return
+    fi
+    local dir base
+    dir=$(dirname "$p")
+    base=$(basename "$p")
+    if [[ -d $dir ]]; then
+        printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$base"
+    else
+        # Walk up until an existing parent is found (works without GNU realpath -m).
+        local tail=$base cur=$dir
+        while [[ ! -d $cur && $cur != "/" && $cur != "." ]]; do
+            tail="$(basename "$cur")/$tail"
+            cur=$(dirname "$cur")
+        done
+        printf '%s/%s\n' "$(cd "$cur" && pwd -P)" "$tail"
+    fi
 }
 
 to_windows() {
@@ -38,21 +85,31 @@ to_windows() {
     fi
 }
 
+for arg in "$@"; do
+    if [[ $arg == -h || $arg == --help ]]; then
+        usage
+        exit 0
+    fi
+done
+
 exe=$(find_exe)
 if [[ ! -x $exe ]]; then
-    echo "sup: $exe not found; run scripts/install-wsl.sh" >&2
+    if [[ $(uname -s) == Darwin ]]; then
+        echo "sup: $exe not found; run scripts/install-macos.sh" >&2
+    else
+        echo "sup: $exe not found; run scripts/install-wsl.sh" >&2
+    fi
     exit 1
 fi
 
 args=()
 for arg in "$@"; do
     case $arg in
-        -h | --help) usage; exit 0 ;;
         -a | --add) args+=("$arg") ;;
         -v | --version) exec "$exe" --version ;;
         -*) echo "sup: unknown option $arg" >&2; usage >&2; exit 2 ;;
         *)
-            path=$(realpath -m -- "$arg")
+            path=$(abs_path "$arg")
             [[ $exe == *.exe ]] && path=$(to_windows "$path")
             args+=("$path")
             ;;

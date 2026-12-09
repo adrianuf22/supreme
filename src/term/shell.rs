@@ -1,9 +1,9 @@
 //! What a terminal session runs, and what it tells us back.
 //!
-//! - `terminal.toml` picks the program (`wsl.exe` on Windows, `$SHELL` on Linux).
-//! - With bash (directly or through `wsl.exe`) Supreme adds hooks that report,
-//!   through the window title, which command runs, its exit code and the
-//!   current folder. They are passed inline (base64), so no file is written.
+//! - `terminal.toml` picks the program (`wsl.exe` on Windows, `$SHELL` on Linux/macOS).
+//! - With bash (directly or through `wsl.exe`) or zsh, Supreme adds hooks that
+//!   report, through the window title, which command runs, its exit code and
+//!   the current folder. They are passed inline (base64), so no file is kept.
 //! - `token_at` finds a URL or `path:line:col` under the mouse.
 
 use std::collections::HashMap;
@@ -51,6 +51,43 @@ PROMPT_COMMAND="__sup_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND};__sup_arm"
 /// Starts bash with the hooks: `$0` is the base64 of `BASH_HOOKS`.
 const BASH_LAUNCH: &str =
     "export TERM=xterm-256color COLORTERM=truecolor; exec bash --rcfile <(printf %s \"$0\" | base64 -d) -i";
+
+/// Sourced instead of `~/.zshrc` (which it sources first). `preexec` runs
+/// before each command; `precmd` after it, with its exit status.
+const ZSH_HOOKS: &str = r#"rm -rf -- "$_SUP_TMP"
+unset _SUP_TMP
+if [ -n "${_SUP_ZDOTDIR+x}" ]; then ZDOTDIR=$_SUP_ZDOTDIR; unset _SUP_ZDOTDIR; else unset ZDOTDIR; fi
+[ -f "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc"
+__sup_ran=
+__sup_title() { printf '\033]2;__supreme__:%s\007' "$1"; }
+__sup_preexec() {
+  __sup_ran=1
+  __sup_title "run:${1//[[:cntrl:]]/ }"
+}
+__sup_precmd() {
+  local s=$?
+  [ -n "$__sup_ran" ] || s=
+  __sup_ran=
+  __sup_title "prompt:$s::$PWD"
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec __sup_preexec
+add-zsh-hook precmd __sup_precmd
+"#;
+
+/// Starts zsh with the hooks via a temporary `ZDOTDIR` that deletes itself on startup.
+const ZSH_LAUNCH: &str = concat!(
+    "export TERM=xterm-256color COLORTERM=truecolor; ",
+    "[ -n \"${ZDOTDIR+x}\" ] && export _SUP_ZDOTDIR=$ZDOTDIR; ",
+    "d=$(mktemp -d \"${TMPDIR:-/tmp}/supreme-zsh.XXXXXX\") || exit 1; ",
+    "export _SUP_TMP=$d; ",
+    "printf %s \"$0\" | base64 -d > \"$d/.zshrc\"; ",
+    "printf '%s\\n' ",
+    "'[ -n \"${_SUP_ZDOTDIR+x}\" ] && ZDOTDIR=$_SUP_ZDOTDIR || unset ZDOTDIR' ",
+    "'[ -f \"${ZDOTDIR:-$HOME}/.zshenv\" ] && . \"${ZDOTDIR:-$HOME}/.zshenv\"' ",
+    "'ZDOTDIR=$_SUP_TMP' > \"$d/.zshenv\"; ",
+    "ZDOTDIR=$d exec zsh -i",
+);
 
 /// `terminal.toml`.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -131,6 +168,9 @@ fn launch_for(settings: &Settings, dir: &Path, windows: bool) -> Launch {
         }
     } else if base == "bash" && !custom_args && settings.integration {
         args.extend(["-c".into(), BASH_LAUNCH.replace("exec bash", &format!("exec {}", sh_quote(&program))), base64(BASH_HOOKS)]);
+        hooks = true;
+    } else if base == "zsh" && !custom_args && settings.integration {
+        args.extend(["-c".into(), ZSH_LAUNCH.replace("exec zsh", &format!("exec {}", sh_quote(&program))), base64(ZSH_HOOKS)]);
         hooks = true;
     }
     if !windows {
@@ -358,16 +398,16 @@ pub const TEMPLATE: &str = r#"# Terminals. Save this file and new terminals use 
 #
 # shell: the program a new terminal runs. Leave it empty for the default:
 # wsl.exe on Windows (your default WSL distro, or the one the folder is in),
-# your $SHELL on Linux. Examples: "powershell.exe", "cmd.exe", "/usr/bin/zsh",
-# "C:\\Program Files\\Git\\bin\\bash.exe".
+# your $SHELL on Linux and macOS. Examples: "powershell.exe", "cmd.exe",
+# "/bin/zsh", "C:\\Program Files\\Git\\bin\\bash.exe".
 shell = ""
 
 # args: arguments for it. When empty, Supreme starts the shell in the folder
-# you picked and, for bash, adds small hooks that show the running command,
-# ✓ or ✗ when it ends, and the current folder (for clickable paths).
+# you picked and, for bash and zsh, adds small hooks that show the running
+# command, ✓ or ✗ when it ends, and the current folder (for clickable paths).
 args = []
 
-# integration: false starts bash without those hooks.
+# integration: false starts bash/zsh without those hooks.
 integration = true
 "#;
 
@@ -410,16 +450,22 @@ mod tests {
     }
 
     #[test]
-    fn linux_bash_gets_hooks_other_shells_dont() {
+    fn unix_bash_and_zsh_get_hooks_other_shells_dont() {
         let l = launch_for(&s("/bin/bash"), Path::new("/tmp"), false);
         assert!(l.hooks);
         assert_eq!(l.cwd.as_deref(), Some(Path::new("/tmp")));
         assert!(l.args[1].contains("exec /bin/bash --rcfile"));
         assert_eq!(l.env.get("TERM").map(String::as_str), Some("xterm-256color"));
-        let l = launch_for(&s("/usr/bin/zsh"), Path::new("/tmp"), false);
+        let l = launch_for(&s("/bin/zsh"), Path::new("/tmp"), false);
+        assert!(l.hooks);
+        assert_eq!(l.cwd.as_deref(), Some(Path::new("/tmp")));
+        assert!(l.args[1].contains("exec /bin/zsh -i"));
+        let l = launch_for(&s("/usr/bin/fish"), Path::new("/tmp"), false);
         assert!(!l.hooks && l.args.is_empty());
         let off = Settings { shell: "bash".into(), integration: false, ..Settings::default() };
         assert!(!launch_for(&off, Path::new("/tmp"), false).hooks);
+        let off_zsh = Settings { shell: "zsh".into(), integration: false, ..Settings::default() };
+        assert!(!launch_for(&off_zsh, Path::new("/tmp"), false).hooks);
     }
 
     #[test]

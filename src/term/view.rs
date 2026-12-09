@@ -198,6 +198,7 @@ pub fn show(
         if let Some(m) = clip_key {
             mods_now.shift |= m.shift;
             mods_now.ctrl |= m.ctrl;
+            mods_now.mac_cmd |= m.mac_cmd;
         }
         for event in events {
             match event {
@@ -208,7 +209,7 @@ pub fn show(
                     engine.write(text.into_bytes());
                     scroll_bottom(engine);
                 }
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.mac_cmd => {
                     let app_cursor = mode.contains(TermMode::APP_CURSOR);
                     if let Some(bytes) = keys::encode(key, modifiers, app_cursor) {
                         state.skip_text = modifiers.alt && !modifiers.ctrl && bytes.first() == Some(&0x1b) && bytes.len() == 2;
@@ -222,9 +223,9 @@ pub fn show(
                         }
                     }
                 }
-                // Ctrl+Shift+C copies; Ctrl+C is the interrupt (egui turns it into Copy).
+                // Ctrl+Shift+C (or Cmd+C on macOS) copies; Ctrl+C is the interrupt (egui turns it into Copy).
                 egui::Event::Copy => {
-                    if mods_now.shift {
+                    if mods_now.shift || mods_now.mac_cmd {
                         out.copy = engine.term.lock().selection_to_string().filter(|s| !s.is_empty());
                     } else {
                         engine.write(vec![0x03]);
@@ -232,12 +233,12 @@ pub fn show(
                     }
                 }
                 egui::Event::Cut => {
-                    if !mods_now.shift {
+                    if !mods_now.shift && !mods_now.mac_cmd {
                         engine.write(vec![0x18]);
                     }
                 }
                 egui::Event::Paste(text) => {
-                    if mods_now.shift || !mods_now.ctrl {
+                    if mods_now.shift || !mods_now.ctrl || mods_now.mac_cmd {
                         paste(engine, mode, &text);
                     } else {
                         engine.write(vec![0x16]);

@@ -124,7 +124,7 @@ there is a "go to file").
   there. The **Terminal** menu and the palette can do both.
 - On Windows the shell is bash in WSL, in the folder's own distro: a folder
   under `\\wsl.localhost\Ubuntu\…` opens in Ubuntu at that Linux path. On
-  Linux it is `$SHELL`.
+  Linux and macOS it is `$SHELL`.
 - Each session gets a row named after its folder ("src", then "src 2"). Rename
   it with a double-click on the row, the row's right-click menu or the
   **Rename** button.
@@ -201,13 +201,14 @@ vim, htop, less, man and tmux work, including tmux splits, your own
 whether bash gets Supreme's hooks:
 
 ```toml
-shell = "powershell.exe"   # empty: wsl.exe on Windows, $SHELL on Linux
-args = []                  # empty: Supreme passes the folder (and, for bash, its hooks)
-integration = true         # false: plain bash, no running/✓/✗ marks
+shell = "powershell.exe"   # empty: wsl.exe on Windows, $SHELL on Linux/macOS
+args = []                  # empty: Supreme passes the folder (and, for bash/zsh, its hooks)
+integration = true         # false: plain bash/zsh, no running/✓/✗ marks
 ```
 
-With bash, directly or through `wsl.exe`, Supreme adds a few lines after your
-`~/.bashrc`. They are passed in the launch command, so nothing is written to
+With bash (directly or through `wsl.exe`) and zsh, Supreme adds a few lines after
+your `~/.bashrc` or `~/.zshrc`. They are passed in the launch command, so nothing
+is written to your rc files.
 your files. They report the running command, its exit status and the current
 folder through the terminal title, so the sidebar can show them and relative
 paths can be clicked. Other shells work too, without those marks.
@@ -251,7 +252,7 @@ Shift+PageUp / Shift+PageDown scroll. Everything else goes to the shell (see
 Everything lives in one folder:
 
 - Windows: `%APPDATA%\supreme`
-- Linux: `~/.config/supreme` (or `$XDG_CONFIG_HOME/supreme`)
+- Linux / macOS: `~/.config/supreme` (or `$XDG_CONFIG_HOME/supreme`)
 - Anywhere: set `SUPREME_CONFIG` to a folder
 
 Open it with **Preferences → Open Config Folder**. Each file is created from a
@@ -264,7 +265,7 @@ status bar (click it for the list), and the rest still applies.
 | `theme.toml` | `base` theme, `[editor]` colours (background, caret, selection, line numbers), `[scopes]` colours for any syntax scope |
 | `languages.toml` | `[extensions]` (`h = "C++"`) and `[files]` patterns (`"Jenkinsfile" = "Groovy"`) that beat the built-in choice |
 | `detect.toml` | Your own rules for guessing a language from text; can add to, replace or turn off the built-in ones |
-| `terminal.toml` | The program new terminals run (`shell`), its `args`, and whether bash gets Supreme's hooks (`integration`) |
+| `terminal.toml` | The program new terminals run (`shell`), its `args`, and whether bash/zsh gets Supreme's hooks (`integration`) |
 | `syntaxes/` | Extra `.sublime-syntax` grammars, e.g. copied from a Sublime package |
 | `state.toml` | Written by Supreme: font size, the languages you set by hand per file, and the terminal sessions |
 
