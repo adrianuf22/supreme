@@ -213,6 +213,9 @@ impl Supreme {
         visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(68));
         visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(105));
         visuals.window_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(65));
+        // Our chrome is always dark. Pin the preference so egui doesn't swap to
+        // the (uncustomised) light style when macOS reports a light system theme.
+        ctx.set_theme(egui::ThemePreference::Dark);
         ctx.set_visuals(visuals);
     }
 
