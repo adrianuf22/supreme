@@ -77,6 +77,8 @@ Click a result to open the file at the match.
 - **Ctrl+D** selects the word under the cursor, then each next occurrence.
 - **Ctrl+Alt+Up / Ctrl+Alt+Down** add a cursor on the line above or below.
 - Typing, deleting, pasting, copying and arrow keys act on all cursors.
+  Ctrl+Left/Right (Option on macOS) move by word; on macOS Cmd+Left/Right go to
+  the line's start or end and Cmd+Backspace deletes to the start.
 - Esc or a click goes back to one cursor.
 
 ## Saving
@@ -168,7 +170,8 @@ starts the first time you open it.
 
 ### Copy, paste and scrolling
 
-- **Ctrl+Shift+C** copies the selection and **Ctrl+Shift+V** pastes. The
+- **Ctrl+Shift+C** copies the selection and **Ctrl+Shift+V** pastes (on macOS
+  also **Cmd+C** and **Cmd+V**, while Ctrl+C still stops a command). The
   right-click menu has Copy, Paste and Clear; both paste into the shell or the
   program running in it, tmux included.
 - Drag to select. Double-click selects a word and triple-click a line.
@@ -243,6 +246,8 @@ paths can be clicked. Other shells work too, without those marks.
 | Ctrl+Shift+P | Command palette (Ctrl+P opens it too, outside terminals) |
 | Ctrl+Alt+Shift+P | Show the scope names under the cursor (for writing theme rules) |
 
+On macOS, read Cmd for Ctrl and Option for Alt in this table.
+
 In a terminal: Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+click opens a link,
 Shift+PageUp / Shift+PageDown scroll. Everything else goes to the shell (see
 [Keys](#keys)).
@@ -300,7 +305,9 @@ Terminals use the theme's background, text, caret and selection colours.
   at 10,000 matches.
 - Delete in the sidebar deletes for good; nothing goes to the Recycle Bin or
   Trash.
-- With several cursors, undo (Ctrl+Z) goes back to one cursor first.
+- With several cursors, undo (Ctrl+Z) goes back to one cursor first, and text
+  from an input method or a dead key (Option+E, then E) appears only once it is
+  complete, with no preview while you compose it.
 - Very large files (several MB) get slow to edit; files over 2 MB are shown
   without colours.
 - Bold in themes isn't shown: the editor font has no bold style. Background
@@ -312,12 +319,14 @@ Terminals use the theme's background, text, caret and selection colours.
   which is slower for big folders.
 - Terminals:
   - The running command, ✓/✗ for each command and the current folder need bash
-    with `integration = true`. With other shells, rows only show new output and
+    or zsh with `integration = true`. With other shells, rows only show new output and
     the shell's own exit.
   - A program still running in a terminal when Supreme quits is stopped with it.
   - There is no font fallback: Chinese, Japanese, Korean and emoji show as
     boxes. Box drawing, arrows and accents are fine.
   - Bold text draws in the normal weight.
+  - On macOS, Option types symbols (`~ @ [ {`, accents) instead of acting as
+    Meta, so Option+B / Option+F don't move by word in the shell.
 
 ## Development notes
 
