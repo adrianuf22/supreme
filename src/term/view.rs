@@ -137,7 +137,14 @@ pub fn show(
     }
 
     let ctx = ui.ctx().clone();
-    let cell = ctx.fonts(|f| Vec2::new(f.glyph_width(font, 'm'), f.row_height(font)));
+    // egui rounds the pen to a whole pixel after every glyph, so a run of
+    // ASCII advances by the rounded width per character; the grid must too,
+    // or long runs drift left of their cells (and the cursor looks ahead).
+    let ppp = ctx.pixels_per_point();
+    let cell = ctx.fonts(|f| {
+        let width = ((f.glyph_width(font, 'm') * ppp).round() / ppp).max(1.0 / ppp);
+        Vec2::new(width, f.row_height(font))
+    });
     let inner = rect.shrink(PAD);
     let cols = (inner.width() / cell.x).floor().max(2.0) as usize;
     let lines = (inner.height() / cell.y).floor().max(1.0) as usize;
