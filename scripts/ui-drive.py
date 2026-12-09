@@ -6,7 +6,9 @@ usage: scripts/ui-drive.py OUTDIR STEP...
   a step is one of:
     type:TEXT        type text (\\n for Enter)
     key:COMBO        e.g. key:ctrl+shift+p, key:Return, key:ctrl+Home
-    click:X,Y[,right] click at a point in the window (window pixels)
+    wheel:X,Y,up|down[,N]  scroll the mouse wheel N notches (default 3)
+    click:X,Y[,right][,ctrl][,double] click at a point in the window (window
+                     pixels): right button, Ctrl held, double-click
     sleep:SECONDS
     shot:NAME        screenshot of the Supreme window only -> OUTDIR/NAME.png
 """
@@ -103,14 +105,40 @@ def key(combo):
 def click(arg):
     parts = arg.split(",")
     x, y = int(parts[0]), int(parts[1])
-    button = 3 if len(parts) > 2 and parts[2] == "right" else 1
+    button = 3 if "right" in parts[2:] else 1
+    ctrl = d.keysym_to_keycode(XK.string_to_keysym("Control_L")) if "ctrl" in parts[2:] else None
+    pos = root.translate_coords(win, x, y)
+    if ctrl:
+        xtest.fake_input(d, X.KeyPress, ctrl)
+    xtest.fake_input(d, X.MotionNotify, x=pos.x, y=pos.y)
+    d.sync()
+    time.sleep(0.15)
+    for _ in range(2 if "double" in parts[2:] else 1):
+        xtest.fake_input(d, X.ButtonPress, button)
+        xtest.fake_input(d, X.ButtonRelease, button)
+        d.sync()
+        time.sleep(0.05)
+    if ctrl:
+        time.sleep(0.1)
+        xtest.fake_input(d, X.KeyRelease, ctrl)
+        d.sync()
+
+
+def wheel(arg):
+    """X,Y,up|down[,N]: N mouse-wheel notches at a point in the window."""
+    parts = arg.split(",")
+    x, y, way = int(parts[0]), int(parts[1]), parts[2]
+    n = int(parts[3]) if len(parts) > 3 else 3
     pos = root.translate_coords(win, x, y)
     xtest.fake_input(d, X.MotionNotify, x=pos.x, y=pos.y)
     d.sync()
     time.sleep(0.1)
-    xtest.fake_input(d, X.ButtonPress, button)
-    xtest.fake_input(d, X.ButtonRelease, button)
-    d.sync()
+    button = 4 if way == "up" else 5
+    for _ in range(n):
+        xtest.fake_input(d, X.ButtonPress, button)
+        xtest.fake_input(d, X.ButtonRelease, button)
+        d.sync()
+        time.sleep(0.05)
 
 
 out = sys.argv[1]
@@ -123,6 +151,8 @@ for step in sys.argv[2:]:
         key(arg)
     elif kind == "click":
         click(arg)
+    elif kind == "wheel":
+        wheel(arg)
     elif kind == "sleep":
         time.sleep(float(arg))
     elif kind == "shot":

@@ -14,6 +14,7 @@ use crate::find;
 use crate::findbar::{BarAction, FindBar};
 use crate::highlight::{self, Syntaxes};
 use crate::palette::{Command, Item, Palette};
+use crate::term::{self, shell, Session, Status};
 use crate::tree::Node;
 
 const FONT_SIZE: f32 = 14.0;
@@ -29,6 +30,9 @@ const MENU_BG: Color32 = Color32::from_rgb(0x5b, 0x5b, 0x5b);
 const SIDEBAR_BG: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
 const TABS_BG: Color32 = Color32::from_rgb(0x65, 0x65, 0x7a);
 const ERROR_FG: Color32 = Color32::from_rgb(0xff, 0x90, 0x90);
+const ACCENT: Color32 = Color32::from_rgb(0xff, 0xd2, 0x7a);
+const RUNNING: Color32 = Color32::from_rgb(0x82, 0xe0, 0xaa);
+const TERM_BAR_BG: Color32 = Color32::from_rgb(0x38, 0x39, 0x4c);
 
 const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const SC_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -86,6 +90,14 @@ enum Action {
     Delete(PathBuf),
     RefreshDir(PathBuf),
     FindInFolder(PathBuf),
+    /// A new terminal in this folder (None: the current file's folder).
+    NewTerminal(Option<PathBuf>),
+    ShowTerminal(u64),
+    RenameTerminal(u64),
+    RestartTerminal(u64),
+    CloseTerminal(u64),
+    /// A file:line clicked in a terminal.
+    OpenAt { path: PathBuf, line: Option<usize>, column: Option<usize> },
 }
 
 enum Dialog {
@@ -96,6 +108,11 @@ enum Dialog {
     Problems,
     NewEntry { dir: PathBuf, folder: bool, input: String, error: Option<String> },
     Delete { path: PathBuf, error: Option<String> },
+    RenameTerminal { id: u64, input: String },
+    /// Closing a terminal that is still running a command.
+    CloseTerminal { id: u64 },
+    /// Quitting while terminals still run commands.
+    QuitTerminals,
 }
 
 pub struct Supreme {
@@ -115,6 +132,12 @@ pub struct Supreme {
     editor_rect: egui::Rect,
     docs: Vec<Document>,
     active: Option<usize>,
+    /// Terminal sessions, in sidebar order.
+    terms: Vec<Session>,
+    /// The terminal filling the editor area; None shows the editor.
+    shown_term: Option<u64>,
+    focus_term: bool,
+    term_settings: shell::Settings,
     next_id: u64,
     dialog: Option<Dialog>,
     message: Option<(String, bool, Instant)>,
@@ -148,6 +171,10 @@ impl Supreme {
             editor_rect: egui::Rect::NOTHING,
             docs: Vec::new(),
             active: None,
+            terms: Vec::new(),
+            shown_term: None,
+            focus_term: false,
+            term_settings: shell::Settings::default(),
             next_id: 1,
             dialog: None,
             message: None,
@@ -159,6 +186,12 @@ impl Supreme {
         // Ctrl+= / Ctrl+- change the editor font, not the whole UI.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         app.apply_visuals(&cc.egui_ctx);
+        app.load_term_settings();
+        for saved in app.state.terminals.clone() {
+            let id = app.take_id();
+            app.terms.push(Session::new(id, saved.folder, saved.name));
+        }
+        term::assign_names(&mut app.terms);
         app.report_problems();
         app.open_paths(&paths);
         app
@@ -170,6 +203,19 @@ impl Supreme {
         visuals.text_cursor.stroke.color = colors.caret;
         visuals.selection.bg_fill = colors.selection;
         ctx.set_visuals(visuals);
+    }
+
+    /// `terminal.toml`; a problem joins the config problems.
+    fn load_term_settings(&mut self) {
+        let parsed = config::read(&self.config_dir, config::TERMINAL)
+            .and_then(|text| text.map(|t| config::parse::<shell::Settings>(config::TERMINAL, &t)).transpose());
+        match parsed {
+            Ok(settings) => self.term_settings = settings.unwrap_or_default(),
+            Err(e) => {
+                self.term_settings = shell::Settings::default();
+                self.syntaxes.problems.push(e);
+            }
+        }
     }
 
     fn report_problems(&mut self) {
@@ -186,6 +232,7 @@ impl Supreme {
     /// Reads the config folder again: theme, languages, detect rules, grammars.
     fn reload(&mut self, ctx: &egui::Context, announce: bool) {
         self.syntaxes = Syntaxes::load(Some(&self.config_dir));
+        self.load_term_settings();
         self.watch = config::Watch::new(&self.config_dir, self.syntaxes.extra_files.clone());
         for doc in &mut self.docs {
             doc.language = self.syntaxes.detect(doc.path.as_deref(), &doc.text, doc.forced.as_deref());
@@ -246,6 +293,7 @@ impl Supreme {
         if index < self.docs.len() {
             self.active = Some(index);
             self.focus_editor = true;
+            self.shown_term = None;
         }
     }
 
@@ -448,6 +496,43 @@ impl Supreme {
             }
             Action::Delete(path) => self.dialog = Some(Dialog::Delete { path, error: None }),
             Action::RefreshDir(dir) => self.refresh_dir(&dir),
+            Action::NewTerminal(dir) => {
+                let dir = dir.unwrap_or_else(|| self.terminal_dir());
+                let id = self.take_id();
+                self.terms.push(Session::new(id, dir, None));
+                term::assign_names(&mut self.terms);
+                self.save_terms();
+                self.show_terminal(ctx, id);
+            }
+            Action::ShowTerminal(id) => self.show_terminal(ctx, id),
+            Action::RenameTerminal(id) => {
+                if let Some(t) = self.terms.iter().find(|t| t.id == id) {
+                    self.dialog = Some(Dialog::RenameTerminal { id, input: t.name().to_owned() });
+                }
+            }
+            Action::RestartTerminal(id) => {
+                let settings = self.term_settings.clone();
+                if let Some(t) = self.terms.iter_mut().find(|t| t.id == id) {
+                    t.start(&settings, ctx);
+                }
+                self.show_terminal(ctx, id);
+            }
+            Action::CloseTerminal(id) => match self.terms.iter().find(|t| t.id == id) {
+                Some(t) if t.status() == Status::Running => self.dialog = Some(Dialog::CloseTerminal { id }),
+                Some(_) => self.close_terminal(id),
+                None => {}
+            },
+            Action::OpenAt { path, line, column } => {
+                self.open_file(&path);
+                if let (Some(i), Some(line)) = (self.active, line) {
+                    let doc = &mut self.docs[i];
+                    if doc.path.as_deref() == Some(path.as_path()) {
+                        let at = char_at(&doc.text, line, column.unwrap_or(1));
+                        doc.select = Some(Sel::caret(at));
+                        doc.scroll = true;
+                    }
+                }
+            }
             Action::FindInFolder(dir) => {
                 let query = self.find.as_ref().map(|f| f.query.text.clone());
                 match &mut self.find {
@@ -456,6 +541,63 @@ impl Supreme {
                 }
             }
         }
+    }
+
+    // ---- terminals ---------------------------------------------------------
+
+    /// Folder for a new terminal: the sidebar folder holding the current file.
+    fn terminal_dir(&self) -> PathBuf {
+        let file = self.active.and_then(|i| self.docs[i].path.as_deref());
+        file.and_then(|f| self.roots.iter().find(|r| f.starts_with(&r.path)).map(|r| r.path.clone()))
+            .or_else(|| file.and_then(Path::parent).map(Path::to_path_buf))
+            .unwrap_or_else(|| self.default_dir())
+    }
+
+    fn show_terminal(&mut self, ctx: &egui::Context, id: u64) {
+        let settings = self.term_settings.clone();
+        let Some(t) = self.terms.iter_mut().find(|t| t.id == id) else { return };
+        if t.status() == Status::NotStarted {
+            t.start(&settings, ctx);
+        }
+        self.shown_term = Some(id);
+        self.focus_term = true;
+    }
+
+    fn close_terminal(&mut self, id: u64) {
+        let Some(i) = self.terms.iter().position(|t| t.id == id) else { return };
+        self.terms.remove(i);
+        term::assign_names(&mut self.terms);
+        if self.shown_term == Some(id) {
+            self.shown_term = None;
+            self.focus_editor = true;
+        }
+        self.save_terms();
+    }
+
+    /// Remembers the sessions (folder and name) for next time.
+    fn save_terms(&mut self) {
+        self.state.terminals = self
+            .terms
+            .iter()
+            .map(|t| config::SavedTerminal { folder: t.folder.clone(), name: t.custom_name.clone() })
+            .collect();
+        if let Err(e) = self.state.save(&self.config_dir) {
+            self.error(e);
+        }
+    }
+
+    fn term_theme(&self) -> term::view::Theme {
+        let e = &self.syntaxes.editor;
+        term::view::Theme::new(e.background, e.foreground, e.caret, e.selection)
+    }
+
+    /// Commands still running in terminals, as "cmd (name)".
+    fn busy_terminals(&self) -> Vec<String> {
+        self.terms
+            .iter()
+            .filter(|t| t.status() == Status::Running)
+            .map(|t| format!("{} ({})", t.running.as_deref().unwrap_or("?"), t.name()))
+            .collect()
     }
 
     // ---- editing: find, cursors, font --------------------------------------
@@ -714,6 +856,18 @@ impl Supreme {
             Command::ZoomIn => self.apply(ctx, Action::Zoom(1)),
             Command::ZoomOut => self.apply(ctx, Action::Zoom(-1)),
             Command::ZoomReset => self.apply(ctx, Action::Zoom(0)),
+            Command::NewTerminal => self.apply(ctx, Action::NewTerminal(None)),
+            Command::ShowTerminal(id) => self.apply(ctx, Action::ShowTerminal(id)),
+            Command::RenameTerminal | Command::RestartTerminal | Command::CloseTerminal => {
+                if let Some(id) = self.shown_term {
+                    let action = match command {
+                        Command::RenameTerminal => Action::RenameTerminal(id),
+                        Command::RestartTerminal => Action::RestartTerminal(id),
+                        _ => Action::CloseTerminal(id),
+                    };
+                    self.apply(ctx, action);
+                }
+            }
         }
     }
 
@@ -721,7 +875,23 @@ impl Supreme {
     fn palette_items(&self) -> Vec<Item> {
         let shortcut = |sc: &KeyboardShortcut| format_shortcut(sc);
         let mut items = Vec::new();
-        if let Some(doc) = self.active.map(|i| &self.docs[i]) {
+        let folder = term::folder_name(&self.terminal_dir());
+        items.push(Item::new("Terminal: New Terminal", format!("in {folder}"), Command::NewTerminal));
+        for t in &self.terms {
+            let hint = match t.status() {
+                Status::Running => format!("running {}", t.running.as_deref().unwrap_or("")),
+                Status::Exited(_) => "exited".into(),
+                _ if self.shown_term == Some(t.id) => "current".into(),
+                _ => String::new(),
+            };
+            items.push(Item::new(format!("Terminal: {}", t.name()), hint, Command::ShowTerminal(t.id)));
+        }
+        if self.shown_term.is_some() {
+            items.push(Item::new("Terminal: Rename…", "", Command::RenameTerminal));
+            items.push(Item::new("Terminal: Restart", "", Command::RestartTerminal));
+            items.push(Item::new("Terminal: Close", "", Command::CloseTerminal));
+        }
+        if let Some(doc) = self.active.map(|i| &self.docs[i]).filter(|_| self.shown_term.is_none()) {
             let auto_hint = if doc.forced.is_none() { format!("current: {}", doc.language.name) } else { String::new() };
             items.push(Item::new("Set Syntax: Auto-detect", auto_hint, Command::AutoDetect));
             for name in self.syntaxes.names() {
@@ -751,6 +921,7 @@ impl Supreme {
         items.push(Item::new("Preferences: Theme (theme.toml)", "", Command::OpenConfig(config::THEME)));
         items.push(Item::new("Preferences: Languages (languages.toml)", "", Command::OpenConfig(config::LANGUAGES)));
         items.push(Item::new("Preferences: Detect Rules (detect.toml)", "", Command::OpenConfig(config::DETECT)));
+        items.push(Item::new("Preferences: Terminal (terminal.toml)", "", Command::OpenConfig(config::TERMINAL)));
         items.push(Item::new("Preferences: Open Config Folder", "", Command::OpenConfigFolder));
         items.push(Item::new("Preferences: Reload Config", "", Command::ReloadConfig));
         if !self.syntaxes.problems.is_empty() {
@@ -770,13 +941,15 @@ impl Supreme {
             return;
         }
         let palette_open = self.palette.is_some();
+        let in_terminal = self.shown_term.is_some();
         let mut close_palette = false;
         ctx.input_mut(|i| {
             // Most specific first: extra Shift or Alt doesn't stop a shortcut matching.
             if i.consume_shortcut(&SC_SCOPE) {
                 actions.push(Action::Run(Command::ShowScope));
             }
-            if i.consume_shortcut(&SC_PALETTE) || i.consume_shortcut(&SC_PALETTE_ALT) {
+            // In a terminal Ctrl+P belongs to the shell (previous command).
+            if i.consume_shortcut(&SC_PALETTE) || (!in_terminal && i.consume_shortcut(&SC_PALETTE_ALT)) {
                 if palette_open {
                     close_palette = true;
                 } else {
@@ -788,6 +961,21 @@ impl Supreme {
             actions.push(Action::ClosePalette);
         }
         if palette_open {
+            return;
+        }
+        if in_terminal {
+            // Every other key goes to the shell; only the font size stays.
+            ctx.input_mut(|i| {
+                if i.consume_shortcut(&SC_ZOOM_IN) || i.consume_shortcut(&SC_ZOOM_IN_PLUS) {
+                    actions.push(Action::Zoom(1));
+                }
+                if i.consume_shortcut(&SC_ZOOM_OUT) {
+                    actions.push(Action::Zoom(-1));
+                }
+                if i.consume_shortcut(&SC_ZOOM_RESET) {
+                    actions.push(Action::Zoom(0));
+                }
+            });
             return;
         }
         ctx.input_mut(|i| {
@@ -926,12 +1114,40 @@ impl Supreme {
                             ui.close_menu();
                         }
                     });
+                    ui.menu_button("Terminal", |ui| {
+                        if ui.button("New Terminal").on_hover_text(format!("In {}", self.terminal_dir().display())).clicked() {
+                            actions.push(Action::NewTerminal(None));
+                            ui.close_menu();
+                        }
+                        if !self.terms.is_empty() {
+                            ui.separator();
+                        }
+                        for t in &self.terms {
+                            if ui.selectable_label(self.shown_term == Some(t.id), t.name()).clicked() {
+                                actions.push(Action::ShowTerminal(t.id));
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
+                        let shown = self.shown_term;
+                        for (label, make) in [
+                            ("Rename…", Action::RenameTerminal as fn(u64) -> Action),
+                            ("Restart", Action::RestartTerminal),
+                            ("Close", Action::CloseTerminal),
+                        ] {
+                            if ui.add_enabled(shown.is_some(), egui::Button::new(label)).clicked() {
+                                actions.extend(shown.map(make));
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.menu_button("Preferences", |ui| {
                         let entries = [
                             ("Select Theme…", Action::Palette("Theme: ".into())),
                             ("Theme (theme.toml)", Action::Run(Command::OpenConfig(config::THEME))),
                             ("Languages (languages.toml)", Action::Run(Command::OpenConfig(config::LANGUAGES))),
                             ("Detect Rules (detect.toml)", Action::Run(Command::OpenConfig(config::DETECT))),
+                            ("Terminal (terminal.toml)", Action::Run(Command::OpenConfig(config::TERMINAL))),
                             ("Open Config Folder", Action::Run(Command::OpenConfigFolder)),
                             ("Reload Config", Action::Run(Command::ReloadConfig)),
                         ];
@@ -955,7 +1171,11 @@ impl Supreme {
             .frame(egui::Frame::default().fill(MENU_BG).inner_margin(egui::Margin::symmetric(8, 3)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if let Some(doc) = self.active.map(|i| &self.docs[i]) {
+                    let shown = self.shown_term.and_then(|id| self.terms.iter().find(|t| t.id == id));
+                    if let Some(t) = shown {
+                        ui.label(t.where_now());
+                    }
+                    if let Some(doc) = self.active.map(|i| &self.docs[i]).filter(|_| shown.is_none()) {
                         let path = match &doc.path {
                             Some(p) => p.display().to_string(),
                             None => "untitled".into(),
@@ -977,7 +1197,21 @@ impl Supreme {
                             actions.push(Action::Run(Command::ShowProblems));
                         }
                     }
-                    if let Some(doc) = self.active.map(|i| &self.docs[i]) {
+                    if let Some(t) = shown {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some(engine) = &t.engine {
+                                let (cols, lines) = engine.size();
+                                ui.label(format!("{cols}×{lines}"));
+                                ui.separator();
+                            }
+                            if let Some(l) = &t.launch {
+                                ui.label(&l.program).on_hover_text("Change it in Preferences → Terminal (terminal.toml)");
+                                ui.separator();
+                            }
+                            ui.label(RichText::new(format!("Terminal: {}", t.name())).color(ACCENT));
+                        });
+                    }
+                    if let Some(doc) = self.active.map(|i| &self.docs[i]).filter(|_| shown.is_none()) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let language = ui
                                 .add(egui::Label::new(doc.language.label()).sense(egui::Sense::click()))
@@ -1041,6 +1275,7 @@ impl Supreme {
             .default_width(250.0)
             .frame(egui::Frame::default().fill(SIDEBAR_BG).inner_margin(6.0))
             .show(ctx, |ui| {
+                self.terminals_section(ui, actions);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("FOLDERS").strong());
                     if !self.roots.is_empty() {
@@ -1084,10 +1319,149 @@ impl Supreme {
             });
     }
 
+    /// The TERMINALS list at the bottom of the sidebar.
+    fn terminals_section(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::TopBottomPanel::bottom("terminals")
+            .frame(egui::Frame::default().fill(SIDEBAR_BG).inner_margin(egui::Margin { top: 6, ..Default::default() }))
+            .show_separator_line(true)
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("TERMINALS").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let dir = self.terminal_dir();
+                        if ui.small_button("+").on_hover_text(format!("New terminal in {}", dir.display())).clicked() {
+                            actions.push(Action::NewTerminal(None));
+                        }
+                    });
+                });
+                if self.terms.is_empty() {
+                    ui.label(RichText::new("+ opens a shell here; right-click a folder for Open Terminal Here.").weak().small());
+                    return;
+                }
+                let max = (ui.ctx().screen_rect().height() * 0.4).max(80.0);
+                egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show(ui, |ui| {
+                    for t in &self.terms {
+                        let r = terminal_row(ui, t, self.shown_term == Some(t.id));
+                        if r.double_clicked() {
+                            actions.push(Action::RenameTerminal(t.id));
+                        } else if r.clicked() {
+                            actions.push(Action::ShowTerminal(t.id));
+                        }
+                        r.on_hover_text(t.folder.display().to_string()).context_menu(|ui| {
+                            for (label, action) in [
+                                ("Rename…", Action::RenameTerminal(t.id)),
+                                ("Restart", Action::RestartTerminal(t.id)),
+                                ("Close", Action::CloseTerminal(t.id)),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    actions.push(action);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+    }
+
+    /// Open files as tabs; `selected` is highlighted (none while a terminal shows).
+    fn tab_strip(&self, ui: &mut egui::Ui, selected: Option<usize>, actions: &mut Vec<Action>) {
+        egui::Frame::default().fill(TABS_BG).inner_margin(4.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, doc) in self.docs.iter().enumerate() {
+                        let dirty = if doc.is_dirty() { " •" } else { "" };
+                        let tab = ui
+                            .selectable_label(Some(i) == selected, format!("{}{dirty}", doc.name()))
+                            .on_hover_text(doc.path.as_ref().map_or("untitled".into(), |p| p.display().to_string()));
+                        if tab.clicked() {
+                            actions.push(Action::Activate(i));
+                        }
+                        if tab.middle_clicked() || ui.small_button("×").clicked() {
+                            actions.push(Action::Close(i));
+                        }
+                        ui.add_space(6.0);
+                    }
+                });
+            });
+        });
+    }
+
+    /// A terminal filling the editor area: file tabs (none selected), the
+    /// session's bar, then the terminal.
+    fn terminal_area(&mut self, ui: &mut egui::Ui, id: u64, actions: &mut Vec<Action>) {
+        if !self.docs.is_empty() {
+            self.tab_strip(ui, None, actions);
+        }
+        let style = term::view::Style { theme: self.term_theme(), font: FontId::monospace(self.font_size) };
+        let take_focus = std::mem::take(&mut self.focus_term) && self.dialog.is_none();
+        let Some(t) = self.terms.iter_mut().find(|t| t.id == id) else { return };
+        egui::Frame::default().fill(TERM_BAR_BG).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(t.name()).strong().color(Color32::WHITE));
+                ui.label(RichText::new(t.where_now()).weak());
+                match t.status() {
+                    Status::Running => {
+                        ui.label(RichText::new(format!("running {}", shorten(t.running.as_deref().unwrap_or(""), 40))).color(RUNNING));
+                    }
+                    Status::Exited(code) => {
+                        let (text, color) = match code {
+                            Some(0) => ("exited".to_owned(), RUNNING),
+                            Some(c) => (format!("exited with code {c}"), ERROR_FG),
+                            None => ("exited".to_owned(), ERROR_FG),
+                        };
+                        ui.label(RichText::new(text).color(color));
+                    }
+                    _ => {}
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Close").clicked() {
+                        actions.push(Action::CloseTerminal(id));
+                    }
+                    if ui.small_button("Restart").on_hover_text("End this shell and start a new one here").clicked() {
+                        actions.push(Action::RestartTerminal(id));
+                    }
+                    if ui.small_button("Rename").clicked() {
+                        actions.push(Action::RenameTerminal(id));
+                    }
+                });
+            });
+        });
+        if let Some(error) = &t.error {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
+                ui.colored_label(ERROR_FG, error);
+                ui.label("Check the shell in Preferences → Terminal (terminal.toml), then Restart.");
+            });
+            return;
+        }
+        let Some(engine) = t.engine.as_mut() else { return };
+        let (cwd, distro, folder) = (t.cwd.clone(), t.distro.clone(), t.folder.clone());
+        let resolve = move |p: &str| term::resolve(p, cwd.as_deref(), distro.as_deref(), &folder);
+        let exists = |p: &str| resolve(p).is_file();
+        let out = term::view::show(ui, egui::Id::new(("terminal", id)), engine, &mut t.view, &style, take_focus, &exists);
+        if let Some(text) = out.copy {
+            ui.ctx().copy_text(text);
+        }
+        match out.open {
+            Some(term::shell::Target::Url(url)) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+            Some(term::shell::Target::Path { path, line, column }) => {
+                actions.push(Action::OpenAt { path: resolve(&path), line, column });
+            }
+            None => {}
+        }
+    }
+
     fn editor_area(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(self.syntaxes.editor.background))
             .show(ctx, |ui| {
+                if let Some(id) = self.shown_term {
+                    self.terminal_area(ui, id, actions);
+                    return;
+                }
                 let Some(active) = self.active else {
                     ui.centered_and_justified(|ui| {
                         ui.label(
@@ -1098,29 +1472,7 @@ impl Supreme {
                     return;
                 };
 
-                // Tabs
-                egui::Frame::default().fill(TABS_BG).inner_margin(4.0).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::ScrollArea::horizontal().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (i, doc) in self.docs.iter().enumerate() {
-                                let dirty = if doc.is_dirty() { " •" } else { "" };
-                                let tab = ui
-                                    .selectable_label(i == active, format!("{}{dirty}", doc.name()))
-                                    .on_hover_text(
-                                        doc.path.as_ref().map_or("untitled".into(), |p| p.display().to_string()),
-                                    );
-                                if tab.clicked() {
-                                    actions.push(Action::Activate(i));
-                                }
-                                if tab.middle_clicked() || ui.small_button("×").clicked() {
-                                    actions.push(Action::Close(i));
-                                }
-                                ui.add_space(6.0);
-                            }
-                        });
-                    });
-                });
+                self.tab_strip(ui, Some(active), actions);
 
                 // Editor
                 let find = self.find.as_ref().filter(|f| f.folder.is_none());
@@ -1493,6 +1845,91 @@ impl Supreme {
                 }
             }
 
+            Dialog::RenameTerminal { id, mut input } => {
+                let mut submit = false;
+                let modal = egui::Modal::new("rename_terminal".into()).show(ctx, |ui| {
+                    ui.heading("Rename Terminal");
+                    let r = ui.add(egui::TextEdit::singleline(&mut input).desired_width(320.0).hint_text("empty: the folder name"));
+                    submit |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !submit {
+                        r.request_focus();
+                    }
+                    ui.horizontal(|ui| {
+                        submit |= ui.button("Rename").clicked();
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                if modal.should_close() {
+                    keep = false;
+                }
+                if submit {
+                    let name = input.trim();
+                    if let Some(t) = self.terms.iter_mut().find(|t| t.id == id) {
+                        t.custom_name = (!name.is_empty() && name != t.folder_name()).then(|| name.to_owned());
+                    }
+                    term::assign_names(&mut self.terms);
+                    self.save_terms();
+                    self.focus_term = true;
+                    keep = false;
+                }
+                if keep {
+                    next = Some(Dialog::RenameTerminal { id, input });
+                }
+            }
+
+            Dialog::CloseTerminal { id } => {
+                let Some(t) = self.terms.iter().find(|t| t.id == id) else { return };
+                let cmd = t.running.clone().unwrap_or_default();
+                let name = t.name().to_owned();
+                let mut choice = None;
+                let modal = egui::Modal::new("close_terminal".into()).show(ctx, |ui| {
+                    ui.heading(format!("Close {name}?"));
+                    ui.label(format!("“{cmd}” is still running there and will be stopped."));
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Close Terminal").color(ERROR_FG)).clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+                match choice {
+                    Some(true) => self.close_terminal(id),
+                    Some(false) => {}
+                    None if modal.should_close() => {}
+                    None => next = Some(Dialog::CloseTerminal { id }),
+                }
+            }
+
+            Dialog::QuitTerminals => {
+                let busy = self.busy_terminals();
+                let mut choice = None;
+                let modal = egui::Modal::new("quit_terminals".into()).show(ctx, |ui| {
+                    ui.heading("Quit while commands run?");
+                    ui.label(format!("Still running, and stopped on quit: {}", busy.join(", ")));
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Quit").color(ERROR_FG)).clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+                match choice {
+                    Some(true) => {
+                        self.allow_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Some(false) => {}
+                    None if modal.should_close() => {}
+                    None => next = Some(Dialog::QuitTerminals),
+                }
+            }
+
             Dialog::Problems => {
                 let mut done = false;
                 let modal = egui::Modal::new("problems".into()).show(ctx, |ui| {
@@ -1526,10 +1963,14 @@ impl Supreme {
 
             Dialog::ConfirmQuit { error } => {
                 let dirty: Vec<String> = self.docs.iter().filter(|d| d.is_dirty()).map(|d| d.name()).collect();
+                let busy = self.busy_terminals();
                 let mut choice = None;
                 let modal = egui::Modal::new("confirm_quit".into()).show(ctx, |ui| {
                     ui.heading("Quit with unsaved changes?");
                     ui.label(format!("Unsaved: {}", dirty.join(", ")));
+                    if !busy.is_empty() {
+                        ui.label(format!("Still running in terminals, and stopped on quit: {}", busy.join(", ")));
+                    }
                     if let Some(e) = &error {
                         ui.colored_label(ERROR_FG, e);
                     }
@@ -1582,7 +2023,9 @@ impl Supreme {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
+        let shown = self.shown_term.and_then(|id| self.terms.iter().find(|t| t.id == id));
         let title = match self.active.map(|i| &self.docs[i]) {
+            _ if shown.is_some() => format!("{} — Sup?!", shown.map_or("", |t| t.name())),
             Some(doc) => format!("{}{} — Sup?!", doc.name(), if doc.is_dirty() { " ●" } else { "" }),
             None => "Sup?!".into(),
         };
@@ -1601,6 +2044,16 @@ impl eframe::App for Supreme {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.dialog = Some(Dialog::ConfirmQuit { error: None });
+        } else if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && !self.busy_terminals().is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.dialog = Some(Dialog::QuitTerminals);
+        }
+
+        let theme = self.term_theme();
+        for t in &mut self.terms {
+            if let Some(text) = t.poll(&theme, self.shown_term == Some(t.id)) {
+                ctx.copy_text(text);
+            }
         }
 
         if let Some((_, _, at)) = self.message {
@@ -1696,7 +2149,85 @@ fn entry_menu(ui: &mut egui::Ui, path: &Path, is_dir: bool, is_root: bool, actio
     }
     ui.separator();
     item(ui, "Refresh Folder", Action::RefreshDir(dir.clone()));
-    item(ui, "Find in Folder…", Action::FindInFolder(dir));
+    item(ui, "Find in Folder…", Action::FindInFolder(dir.clone()));
+    item(ui, "Open Terminal Here", Action::NewTerminal(Some(dir)));
+}
+
+/// One session in the sidebar: a status mark, its name, and what runs in it.
+fn terminal_row(ui: &mut egui::Ui, t: &Session, shown: bool) -> egui::Response {
+    let status = t.status();
+    let sub = match status {
+        Status::Running => t.running.clone(),
+        Status::Exited(Some(c)) => Some(format!("exited, code {c}")),
+        Status::Exited(None) => Some("exited".into()),
+        Status::Failed => Some("couldn't start".into()),
+        _ => None,
+    };
+    let height = if sub.is_some() { 36.0 } else { 22.0 };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    if shown {
+        painter.rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let mark = egui::pos2(rect.left() + 10.0, rect.top() + 11.0);
+    let grey = Color32::from_gray(0x90);
+    match status {
+        Status::Running => {
+            painter.circle_filled(mark, 6.5, RUNNING.gamma_multiply(0.25));
+            painter.circle_filled(mark, 4.0, RUNNING);
+        }
+        Status::NewOutput => {
+            painter.circle_filled(mark, 4.0, ACCENT);
+        }
+        Status::Finished(0) | Status::Exited(Some(0)) => {
+            let stroke = egui::Stroke::new(2.0, RUNNING);
+            painter.line_segment([mark + egui::vec2(-4.0, 0.0), mark + egui::vec2(-1.0, 3.5)], stroke);
+            painter.line_segment([mark + egui::vec2(-1.0, 3.5), mark + egui::vec2(4.5, -4.0)], stroke);
+        }
+        Status::Finished(_) | Status::Exited(_) | Status::Failed => {
+            let stroke = egui::Stroke::new(2.0, ERROR_FG);
+            painter.line_segment([mark + egui::vec2(-3.5, -3.5), mark + egui::vec2(3.5, 3.5)], stroke);
+            painter.line_segment([mark + egui::vec2(-3.5, 3.5), mark + egui::vec2(3.5, -3.5)], stroke);
+        }
+        Status::NotStarted => {
+            painter.circle_stroke(mark, 3.5, egui::Stroke::new(1.2, grey));
+        }
+        Status::Idle => {
+            painter.circle_filled(mark, 3.5, grey);
+        }
+    }
+    let dim = matches!(status, Status::Exited(_) | Status::NotStarted | Status::Failed);
+    let name_color = if shown { Color32::WHITE } else if dim { grey } else { ui.visuals().text_color() };
+    painter.text(egui::pos2(rect.left() + 22.0, rect.top() + 3.0), egui::Align2::LEFT_TOP, t.name(), FontId::proportional(14.0), name_color);
+    if let Some(sub) = sub {
+        let color = if status == Status::Running { RUNNING } else { grey };
+        painter.text(egui::pos2(rect.left() + 22.0, rect.top() + 19.0), egui::Align2::LEFT_TOP, sub, FontId::monospace(11.5), color);
+    }
+    response
+}
+
+/// `text` cut to `max` characters, with "…" when cut.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{cut}…")
+}
+
+/// Char index of 1-based `line` and `column` in `text`, clamped to the text.
+fn char_at(text: &str, line: usize, column: usize) -> usize {
+    let mut index = 0;
+    for (n, l) in text.split('\n').enumerate() {
+        let len = l.chars().count();
+        if n + 1 == line.max(1) {
+            return index + (column.max(1) - 1).min(len);
+        }
+        index += len + 1;
+    }
+    text.chars().count()
 }
 
 fn editor_id(doc_id: u64) -> egui::Id {

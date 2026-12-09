@@ -12,12 +12,17 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.2`.
 | `src/document.rs` | `Document`: one buffer (path, text, saved hash, cursor line/col) |
 | `src/highlight.rs` | `Syntaxes` (grammars incl. the user's `syntaxes/`, the theme built from `theme.toml`, `languages.toml` rules, `detect()`) and `Cache` (per-line highlighting state, `scopes_at`) |
 | `src/detect.rs` | `Detector`: guesses a language from text with weighted regex rules; built-ins in `src/detect_default.toml`, user's in `detect.toml` |
-| `src/config.rs` | Config folder (`SUPREME_CONFIG`, `%APPDATA%\supreme`, `~/.config/supreme`), file templates, `State` (`state.toml`: languages set by hand), `Watch` (mtime polling), `glob` |
+| `src/config.rs` | Config folder (`SUPREME_CONFIG`, `%APPDATA%\supreme`, `~/.config/supreme`), file templates, `State` (`state.toml`: font size, languages set by hand, terminal sessions), `terminal.toml` template, `Watch` (mtime polling), `glob` |
 | `src/palette.rs` | Command palette UI, `Command` enum, fuzzy `score`/`filter` |
 | `src/cursors.rs` | `Multi`: several selections edited together (insert, delete, paste, moves, Ctrl+D `select_next`, `add_line`); `CharMap` char↔byte |
 | `src/editing.rs` | Glue to the single-cursor `TextEdit`: takes editing events away from it while there are several cursors, and paints extra carets, selections and find matches (`Rows`) |
 | `src/find.rs` | `Query` (plain or regex, case), `find_all`, `replace_all`, `next_after`/`prev_before`, `search_folder` (background thread) |
 | `src/findbar.rs` | The find panel UI (find, replace, folder results); returns `BarAction`s that `Supreme::find_action` applies |
+| `src/term/mod.rs` | Terminal `Session`s (name, status for the sidebar row, start/restart, `poll`), `resolve` (printed path → openable file), `assign_names` |
+| `src/term/engine.rs` | `Engine`: one shell on `alacritty_terminal` (Term + PTY thread), resize, write, `poll` (answers color/size requests itself) |
+| `src/term/view.rs` | Draws the grid (ASCII runs per colour, other chars per cell), keyboard/mouse/selection/links, right-click menu |
+| `src/term/shell.rs` | `terminal.toml` `Settings`, `launch` (program, args, cwd; WSL `-d`/`--cd`; bash hooks passed as base64), `parse_mark`, `token_at` (links), WSL path conversion |
+| `src/term/keys.rs` | Keys → xterm byte sequences |
 | `src/tree.rs` | `Node`: lazily read folder tree (dirs first, `.git` hidden) |
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
@@ -26,6 +31,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.2`.
 | `assets/` | Logo: `icon.png` (1024 px app icon), `mark.png`, `wordmark-{light,dark}.png`; `icon-256.png` is embedded as the window icon |
 | `scripts/make-icons.sh` | Regenerates `icon-256.png`, `windows/supreme.ico` and `windows/supreme.res` from `icon.png` (Pillow + `zig rc`) |
 | `scripts/sup` | WSL launcher (`sup`), like `subl`: converts paths with `wslpath -w`, starts the exe detached |
+| `docs/FEATURES.md`, `docs/images/` | The full user guide and its screenshots |
 | `scripts/ui-drive.py` | Drives the Linux build through XTEST (typing, shortcuts, screenshots) for UI checks |
 
 ## How the app works
@@ -39,6 +45,9 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.2`.
 - **Selections from outside the TextEdit** (find, Ctrl+D, folder hits) go through `Document::select` (applied next frame, then `scroll`). Never write `doc.text` without also giving the cursor a valid place.
 - **Focus quirks:** egui drops a widget's focus on Escape and moves it on Tab before widgets run. The editor and the find field call `set_focus_lock_filter` after showing to keep Escape/Tab. One-line fields lose focus on Enter, so check `lost_focus() && Enter` **before** `request_focus()`, and read modifiers from the Enter event, not `i.modifiers`.
 - **Painting under the text:** reserve `painter().add(Shape::Noop)` before the TextEdit and `painter().set(idx, …)` after, so match outlines and extra selections sit under the glyphs.
+- **Terminals:** `Supreme::shown_term` set means the central panel shows that session instead of the editor (`terminal_area`): file tabs stay, none selected; `activate()` clears it. While it is set, `shortcuts()` only handles the palette (Ctrl+Shift+P, not Ctrl+P) and font size; every other key reaches the shell. Sessions are polled every frame in `update()` (marks, clipboard, exit) whether shown or not.
+- **Terminal hooks:** with bash, `shell::BASH_HOOKS` (base64 in the args, no temp file) sources `~/.bashrc`, then sets a `DEBUG` trap and `PROMPT_COMMAND` that write OSC 2 titles `__supreme__:run:<cmd>` and `__supreme__:prompt:<status>:<distro>:<pwd>`. `parse_mark` reads them; other titles are ignored. On Windows the args go through `win_quote` because alacritty joins them with plain spaces.
+- **Copy/Paste in terminals:** egui-winit turns Ctrl+C/X/V into `Event::Copy/Cut/Paste` with no key event, so `view::show` sends ^C/^X/^V itself unless Shift is held, reading Shift from the key's own event when the frame's modifiers have already reset.
 - egui's `consume_shortcut` ignores extra Shift/Alt, so check the most specific shortcut first (Ctrl+Alt+Shift+P before Ctrl+Shift+P before Ctrl+P; Ctrl+Shift+S before Ctrl+S).
 - Text shown in egui's proportional font (tabs, menus) must use glyphs Ubuntu-Light has: `•` works, `●` shows as a box on Windows.
 
@@ -76,12 +85,15 @@ scripts/install-wsl.sh          # build + install exe + link launcher
   DISPLAY=:7 SUPREME_CONFIG=/tmp/sup-cfg WAYLAND_DISPLAY= ./target/debug/supreme <path> &
   DISPLAY=:7 .local-venv/bin/python scripts/ui-drive.py OUTDIR click:600,300 sleep:0.5 key:ctrl+f type:foo key:alt+Return shot:after
   ```
-  It clicks (`click:X,Y[,right]`), types, sends shortcuts and screenshots only the Supreme window. Click into the editor first. On WSLg's own display (no Xephyr) keys only arrive while the window has Windows focus, so runs are flaky. Stop it with `pkill -x supreme` (not `pkill -f`, which matches your own shell).
+  It clicks (`click:X,Y[,right][,ctrl][,double]`), scrolls (`wheel:X,Y,up|down[,N]`), types, sends shortcuts and screenshots only the Supreme window. Click into the editor first. On WSLg's own display (no Xephyr) keys only arrive while the window has Windows focus, so runs are flaky. Stop it with `pkill -x supreme` (not `pkill -f`, which matches your own shell).
 - Windows: capture only the Supreme window's rectangle with PowerShell (`GetWindowRect` + `CopyFromScreen`), never the full screen; SendKeys can type. Both fail while the screen is locked (`LogonUI` running). Close with `taskkill.exe /F /IM supreme.exe` after typing tests (unsaved buffers block a normal close).
 - Always test with `SUPREME_CONFIG` set to a temp folder, never the user's real config.
+- Screenshot coordinates are window pixels: the Supreme window is 1000×700 by default, whatever the Xephyr screen size. Scale back from any resized screenshot before clicking.
+- The Windows terminal command line can be checked without the GUI: start `wsl.exe` from PowerShell with `ProcessStartInfo.Arguments` set to the args `launch` builds, feed commands on stdin, and read the output.
 
 ## Conventions
 
 - Commit messages: short imperative summary line.
 - Default branch `master`; commits are GPG-signed, never bypass signing.
-- Keep the README's Features, Shortcuts and Known limits sections up to date when behavior changes.
+- The README stays short (intro, screenshot, feature list, install, development). Every detail (features, shortcuts, settings, known limits) goes in `docs/FEATURES.md`; keep it up to date when behaviour changes.
+- Screenshots in `docs/images/` use the made-up `acme-shop` project only, never real files, names, hostnames or paths. The clean `/home/dev/...` paths came from running Supreme inside `unshare -rm` with a tmpfs over `/home` and a fake `HOME` whose `.bashrc` sets `PS1` (the namespace makes you uid 0, so hardcode `$` and avoid `ls -l`).

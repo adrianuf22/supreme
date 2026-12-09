@@ -19,6 +19,8 @@ toml = { version = "0.8", features = ["preserve_order"] }
 # detect.toml patterns: linear-time regexes, so a rule can never hang the editor
 regex = "1"
 serde_json = "1"
+# Terminals: escape codes, screen grid, scrollback and the PTY (Unix pty, Windows ConPTY)
+alacritty_terminal = "0.25"
 
 [profile.release]
 lto = true

@@ -12,6 +12,7 @@ mod findbar;
 mod highlight;
 mod ipc;
 mod palette;
+mod term;
 mod tree;
 
 use std::path::PathBuf;

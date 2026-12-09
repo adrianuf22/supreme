@@ -1,0 +1,131 @@
+//! One running shell: Alacritty's terminal state plus the PTY thread.
+
+use std::borrow::Cow;
+use std::sync::{mpsc, Arc};
+
+use alacritty_terminal::event::{Event as AEvent, EventListener, Notify, OnResize, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::test::TermSize;
+use alacritty_terminal::term::{self, Term};
+use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi::Rgb;
+use eframe::egui;
+
+use super::shell::Launch;
+
+/// Forwards terminal events to the UI thread and wakes it up.
+#[derive(Clone)]
+pub struct Proxy {
+    tx: mpsc::Sender<AEvent>,
+    ctx: egui::Context,
+}
+
+impl EventListener for Proxy {
+    fn send_event(&self, event: AEvent) {
+        let _ = self.tx.send(event);
+        self.ctx.request_repaint();
+    }
+}
+
+/// What happened since the last `poll`.
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    Output,
+    Title(String),
+    Copy(String),
+    /// The shell ended, with its exit code when known.
+    Exit(Option<i32>),
+}
+
+pub struct Engine {
+    pub term: Arc<FairMutex<Term<Proxy>>>,
+    notifier: Notifier,
+    rx: mpsc::Receiver<AEvent>,
+    size: WindowSize,
+    exit_code: Option<i32>,
+    /// The shell has ended; the last screen stays readable.
+    pub exited: bool,
+}
+
+impl Engine {
+    pub fn spawn(launch: &Launch, ctx: &egui::Context, id: u64) -> std::io::Result<Self> {
+        let options = tty::Options {
+            shell: Some(tty::Shell::new(launch.program.clone(), launch.args.clone())),
+            working_directory: launch.cwd.clone(),
+            drain_on_exit: true,
+            env: launch.env.clone(),
+        };
+        let size = WindowSize { num_lines: 24, num_cols: 80, cell_width: 8, cell_height: 16 };
+        let pty = tty::new(&options, size, id)?;
+        let (tx, rx) = mpsc::channel();
+        let proxy = Proxy { tx, ctx: ctx.clone() };
+        let term = Term::new(term::Config::default(), &TermSize::new(80, 24), proxy.clone());
+        let term = Arc::new(FairMutex::new(term));
+        let event_loop = EventLoop::new(term.clone(), proxy, pty, true, false)?;
+        let notifier = Notifier(event_loop.channel());
+        event_loop.spawn();
+        Ok(Self { term, notifier, rx, size, exit_code: None, exited: false })
+    }
+
+    pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        self.notifier.notify(bytes);
+    }
+
+    pub fn size(&self) -> (usize, usize) {
+        (self.size.num_cols as usize, self.size.num_lines as usize)
+    }
+
+    /// Fits the grid to `cols`×`lines` cells of the given pixel size.
+    pub fn resize(&mut self, cols: usize, lines: usize, cell: egui::Vec2) {
+        let size = WindowSize {
+            num_cols: cols.clamp(2, u16::MAX as usize) as u16,
+            num_lines: lines.clamp(1, u16::MAX as usize) as u16,
+            cell_width: cell.x.round().max(1.0) as u16,
+            cell_height: cell.y.round().max(1.0) as u16,
+        };
+        let same = |a: &WindowSize, b: &WindowSize| {
+            (a.num_cols, a.num_lines, a.cell_width, a.cell_height) == (b.num_cols, b.num_lines, b.cell_width, b.cell_height)
+        };
+        if !same(&size, &self.size) {
+            self.size = size;
+            self.notifier.on_resize(size);
+            self.term.lock().resize(TermSize::new(size.num_cols as usize, size.num_lines as usize));
+        }
+    }
+
+    /// Drains terminal events; answers the ones that only need a reply.
+    pub fn poll(&mut self, colors: &dyn Fn(usize) -> Rgb) -> Vec<Event> {
+        let mut out = Vec::new();
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                AEvent::Wakeup => {
+                    if out.last() != Some(&Event::Output) {
+                        out.push(Event::Output);
+                    }
+                }
+                AEvent::Title(t) => out.push(Event::Title(t)),
+                AEvent::ResetTitle => out.push(Event::Title(String::new())),
+                AEvent::ClipboardStore(_, text) => out.push(Event::Copy(text)),
+                AEvent::PtyWrite(text) => self.write(text.into_bytes()),
+                AEvent::ColorRequest(index, reply) => self.write(reply(colors(index)).into_bytes()),
+                AEvent::TextAreaSizeRequest(reply) => self.write(reply(self.size).into_bytes()),
+                AEvent::ChildExit(code) => self.exit_code = Some(code),
+                AEvent::Exit => {
+                    self.exited = true;
+                    out.push(Event::Exit(self.exit_code.take()));
+                }
+                // Programs may not read the clipboard; bells and cursor hints are ignored.
+                AEvent::ClipboardLoad(..) | AEvent::Bell | AEvent::MouseCursorDirty | AEvent::CursorBlinkingChange => {}
+            }
+        }
+        out
+    }
+}
+
+impl Drop for Engine {
+    /// Ends the PTY thread; closing the PTY ends the shell.
+    fn drop(&mut self) {
+        let _ = self.notifier.0.send(Msg::Shutdown);
+    }
+}

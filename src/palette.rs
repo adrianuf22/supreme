@@ -30,6 +30,11 @@ pub enum Command {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    NewTerminal,
+    ShowTerminal(u64),
+    RenameTerminal,
+    RestartTerminal,
+    CloseTerminal,
 }
 
 pub struct Item {

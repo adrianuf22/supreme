@@ -1,5 +1,6 @@
 //! The user's config folder: `theme.toml`, `languages.toml`, `detect.toml`,
-//! `syntaxes/` and `state.toml` (languages set by hand, per file).
+//! `terminal.toml`, `syntaxes/` and `state.toml` (font size, languages set
+//! by hand, terminal sessions).
 //!
 //! Folder: `$SUPREME_CONFIG`, else `%APPDATA%\supreme` on Windows, else
 //! `$XDG_CONFIG_HOME/supreme` or `~/.config/supreme`. Files are read with
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 pub const THEME: &str = "theme.toml";
 pub const LANGUAGES: &str = "languages.toml";
 pub const DETECT: &str = "detect.toml";
+pub const TERMINAL: &str = "terminal.toml";
 pub const SYNTAXES: &str = "syntaxes";
 const STATE: &str = "state.toml";
 
@@ -69,6 +71,7 @@ fn template(name: &str) -> &'static str {
         THEME => THEME_TEMPLATE,
         LANGUAGES => LANGUAGES_TEMPLATE,
         DETECT => DETECT_TEMPLATE,
+        TERMINAL => crate::term::shell::TEMPLATE,
         _ => "",
     }
 }
@@ -150,6 +153,16 @@ pub struct State {
     pub font_size: Option<f32>,
     #[serde(default)]
     pub forced: BTreeMap<String, String>,
+    /// Terminal sessions, reopened as fresh shells next time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminals: Vec<SavedTerminal>,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct SavedTerminal {
+    pub folder: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl State {
@@ -163,7 +176,7 @@ impl State {
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
-        let header = "# Written by Supreme: font size, and languages set by hand with \"Set Syntax\".\n";
+        let header = "# Written by Supreme: font size, languages set by hand with \"Set Syntax\", terminal sessions.\n";
         fs::create_dir_all(dir)
             .and_then(|()| fs::write(dir.join(STATE), format!("{header}{text}")))
             .map_err(|e| format!("{STATE}: {e}"))
@@ -202,7 +215,7 @@ impl Watch {
     }
 
     fn snapshot(&self) -> Vec<(PathBuf, Option<SystemTime>)> {
-        let mut paths: Vec<PathBuf> = [THEME, LANGUAGES, DETECT].iter().map(|n| self.dir.join(n)).collect();
+        let mut paths: Vec<PathBuf> = [THEME, LANGUAGES, DETECT, TERMINAL].iter().map(|n| self.dir.join(n)).collect();
         paths.push(self.dir.join(SYNTAXES));
         if let Ok(entries) = fs::read_dir(self.dir.join(SYNTAXES)) {
             let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
