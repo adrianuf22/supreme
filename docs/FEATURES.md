@@ -169,7 +169,8 @@ starts the first time you open it.
 ### Copy, paste and scrolling
 
 - **Ctrl+Shift+C** copies the selection and **Ctrl+Shift+V** pastes. The
-  right-click menu has Copy, Paste and Clear.
+  right-click menu has Copy, Paste and Clear; both paste into the shell or the
+  program running in it, tmux included.
 - Drag to select. Double-click selects a word and triple-click a line.
 - The mouse wheel or **Shift+PageUp / Shift+PageDown** scroll back through the
   history. A "↑ N lines" banner shows how far back you are.
@@ -184,6 +185,10 @@ Hold Ctrl and click:
 - a file path to open it in a tab. `path:line` and `path:line:col` (also
   `path(line,col)`) jump to that place. Relative paths are read from the
   shell's current folder.
+
+A link longer than the terminal's width that wraps onto the next rows is
+found whole, also inside tmux and other full-screen programs (there a URL is
+joined with the next row when it fills its row to the last column).
 
 ### Full-screen programs
 

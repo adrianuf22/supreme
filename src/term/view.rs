@@ -89,14 +89,23 @@ pub struct ViewState {
     hover: Option<(String, usize, Option<Link>)>,
     /// An Alt+key was sent as ESC+key: skip its text event.
     skip_text: bool,
+    /// The menu's Paste asked for the clipboard last frame: its Paste event
+    /// arrives this frame, after the menu click moved the focus away.
+    menu_paste: bool,
 }
 
 /// A link under the mouse with Ctrl held: its cells and target.
+/// A long link wrapped over several rows has one range per row.
 #[derive(Clone, Debug)]
 pub struct Link {
-    pub line: i32,
-    pub cols: std::ops::Range<usize>,
+    pub rows: Vec<(i32, std::ops::Range<usize>)>,
     pub target: Target,
+}
+
+impl Link {
+    fn covers(&self, line: i32, col: usize) -> bool {
+        self.rows.iter().any(|(l, cols)| *l == line && cols.contains(&col))
+    }
 }
 
 #[derive(Default)]
@@ -161,6 +170,22 @@ pub fn show(
     };
 
     // ---- keyboard ----
+    if std::mem::take(&mut state.menu_paste) {
+        let texts: Vec<String> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Paste(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        for text in texts {
+            paste(engine, mode, &text);
+        }
+        // Already applied: don't paste it again below.
+        ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
+    }
     if focused {
         let events = ui.input(|i| i.events.clone());
         let mut mods_now = ui.input(|i| i.modifiers);
@@ -255,20 +280,8 @@ pub fn show(
     let mut link = None;
     if let (Some(pos), true) = (pointer, mods.command) {
         let (p, _) = to_point(pos, offset);
-        let text = row_text(engine, p.line);
-        let col = p.column.0;
-        let cached = state.hover.as_ref().filter(|(t, c, _)| *t == text && *c == col).map(|h| h.2.clone());
-        link = cached.unwrap_or_else(|| {
-            let found = token_at(&text, col).and_then(|(cols, target)| {
-                let ok = match &target {
-                    Target::Url(_) => true,
-                    Target::Path { path, .. } => exists(path),
-                };
-                ok.then_some(Link { line: p.line.0, cols, target })
-            });
-            state.hover = Some((text, col, found.clone()));
-            found
-        });
+        let hit = link_at(engine, p, &mut state.hover, exists);
+        link = hit;
         if link.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -339,8 +352,10 @@ pub fn show(
             ui.close_menu();
         }
         if ui.add(egui::Button::new("Paste").shortcut_text("Ctrl+Shift+V")).clicked() {
-            // The clipboard arrives as a Paste event; ask egui-winit for it.
+            // The clipboard arrives as a Paste event next frame; ask egui-winit for it.
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            state.menu_paste = true;
+            ui.memory_mut(|m| m.request_focus(id));
             ui.close_menu();
         }
         if ui.button("Clear").clicked() {
@@ -383,16 +398,92 @@ fn mouse_report(engine: &Engine, mode: TermMode, button: u8, p: Point, pressed: 
     }
 }
 
-/// The text of one grid line (`line` counts from the top of the screen
-/// minus the scroll offset, as alacritty does).
-fn row_text(engine: &Engine, line: Line) -> String {
+/// The link under grid point `p`, if any. Rows that wrap are joined first,
+/// so a URL longer than the terminal's width is found whole. Programs that
+/// draw their own screen (tmux, vim) break lines without alacritty's wrap
+/// flag, so a URL also continues onto the next row when it fills the row to
+/// the last column and the next row starts with no blank.
+fn link_at(engine: &Engine, p: Point, hover: &mut Option<(String, usize, Option<Link>)>, exists: &dyn Fn(&str) -> bool) -> Option<Link> {
+    let guessed = joined_rows(engine, p, true);
+    let wrapped = joined_rows(engine, p, false);
+    let key = format!("{}\n{}\n{}", guessed.1, wrapped.1, wrapped.2);
+    if let Some((k, at, found)) = hover.as_ref() {
+        if *k == key && *at == guessed.2 {
+            return found.clone();
+        }
+    }
+    let find = |(rows, text, at): &(Vec<(i32, usize)>, String, usize), guess: bool| {
+        token_at(text, *at).and_then(|(chars, target)| {
+            let ok = match &target {
+                Target::Url(_) => true,
+                // Only URLs are joined by guessing.
+                Target::Path { path, .. } => !guess && exists(path),
+            };
+            ok.then(|| Link { rows: split_rows(rows, chars), target })
+        })
+    };
+    let found = find(&guessed, true).or_else(|| find(&wrapped, false));
+    *hover = Some((key, guessed.2, found.clone()));
+    found
+}
+
+/// The rows around `p` that form one logical line: (line, columns) for each,
+/// their text, and `p`'s char index in it.
+fn joined_rows(engine: &Engine, p: Point, guess: bool) -> (Vec<(i32, usize)>, String, usize) {
+    const MAX: i32 = 40;
     let term = engine.term.lock();
     let grid = term.grid();
-    if line < grid.topmost_line() || line > grid.bottommost_line() {
-        return String::new();
+    let (top, bottom, cols) = (grid.topmost_line(), grid.bottommost_line(), grid.columns());
+    if p.line < top || p.line > bottom {
+        return (Vec::new(), String::new(), 0);
     }
-    let row = &grid[line];
-    (0..grid.columns()).map(|c| row[Column(c)].c).collect()
+    let continues = |line: Line| -> bool {
+        if line >= bottom {
+            return false;
+        }
+        let last = &grid[line][Column(cols - 1)];
+        if last.flags.contains(Flags::WRAPLINE) {
+            return true;
+        }
+        let first = grid[Line(line.0 + 1)][Column(0)].c;
+        guess && !last.c.is_whitespace() && last.c != '\0' && !first.is_whitespace() && first != '\0'
+    };
+    let mut start = p.line;
+    while start > top && p.line.0 - start.0 < MAX && continues(start - 1) {
+        start -= 1;
+    }
+    let mut end = p.line;
+    while end.0 - p.line.0 < MAX && continues(end) {
+        end += 1;
+    }
+    let mut text = String::new();
+    let mut rows = Vec::new();
+    let mut at = 0;
+    let mut line = start;
+    while line <= end {
+        if line == p.line {
+            at = text.chars().count() + p.column.0;
+        }
+        let row = &grid[line];
+        text.extend((0..cols).map(|c| row[Column(c)].c));
+        rows.push((line.0, cols));
+        line += 1;
+    }
+    (rows, text, at)
+}
+
+/// Splits a char range of joined rows back into per-row column ranges.
+fn split_rows(rows: &[(i32, usize)], chars: std::ops::Range<usize>) -> Vec<(i32, std::ops::Range<usize>)> {
+    let mut out = Vec::new();
+    let mut base = 0;
+    for &(line, cols) in rows {
+        let (from, to) = (chars.start.max(base), chars.end.min(base + cols));
+        if from < to {
+            out.push((line, from - base..to - base));
+        }
+        base += cols;
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -459,8 +550,7 @@ fn paint(ui: &egui::Ui, engine: &Engine, theme: &Theme, font: &FontId, origin: P
         if flags.contains(Flags::STRIKEOUT) {
             painter.hline(cell_rect.x_range(), cell_rect.center().y, Stroke::new(1.0, fg));
         }
-        if let Some(l) = link.filter(|l| l.line == item.point.line.0 && l.cols.contains(&item.point.column.0)) {
-            let _ = l;
+        if link.is_some_and(|l| l.covers(item.point.line.0, item.point.column.0)) {
             painter.hline(cell_rect.x_range(), cell_rect.bottom() - 1.0, Stroke::new(1.5, theme.cursor));
         }
         let c = item.cell.c;
@@ -502,5 +592,17 @@ fn paint(ui: &egui::Ui, engine: &Engine, theme: &Theme, font: &FontId, origin: P
         let at = Pos2::new(rect.right() - galley.size().x - 12.0, rect.top() + 6.0);
         painter.rect_filled(Rect::from_min_size(at, galley.size()).expand(4.0), 4.0, theme.selection);
         painter.galley(at, galley, theme.foreground);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_rows;
+
+    #[test]
+    fn a_link_over_wrapped_rows_splits_per_row() {
+        let rows = [(3, 10), (4, 10), (5, 10)];
+        assert_eq!(split_rows(&rows, 7..23), vec![(3, 7..10), (4, 0..10), (5, 0..3)]);
+        assert_eq!(split_rows(&rows, 12..15), vec![(4, 2..5)]);
     }
 }
