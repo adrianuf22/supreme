@@ -2318,7 +2318,8 @@ fn first_line(text: &str) -> &str {
     text.split('\n').next().unwrap_or("")
 }
 
-/// Resolves `~` and relative paths typed into a dialog.
+/// Asks Finder for a folder (blocks: call it off the UI thread). `None` when
+/// cancelled.
 fn pick_folder_macos() -> Option<PathBuf> {
     let out = std::process::Command::new("osascript")
         .args(["-e", "POSIX path of (choose folder with prompt \"Add Folder\")"])
@@ -2331,6 +2332,7 @@ fn pick_folder_macos() -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
+/// Resolves `~` and relative paths typed into a dialog.
 fn expand(input: &str, base: &Path) -> PathBuf {
     let input = input.trim();
     let path = match input.strip_prefix('~') {
