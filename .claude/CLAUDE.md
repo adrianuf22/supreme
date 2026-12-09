@@ -14,6 +14,10 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 | `src/detect.rs` | `Detector`: guesses a language from text with weighted regex rules; built-ins in `src/detect_default.toml`, user's in `detect.toml` |
 | `src/config.rs` | Config folder (`SUPREME_CONFIG`, `%APPDATA%\supreme`, `~/.config/supreme`), file templates, `State` (`state.toml`: languages set by hand), `Watch` (mtime polling), `glob` |
 | `src/palette.rs` | Command palette UI, `Command` enum, fuzzy `score`/`filter` |
+| `src/cursors.rs` | `Multi`: several selections edited together (insert, delete, paste, moves, Ctrl+D `select_next`, `add_line`); `CharMap` char↔byte |
+| `src/editing.rs` | Glue to the single-cursor `TextEdit`: takes editing events away from it while there are several cursors, and paints extra carets, selections and find matches (`Rows`) |
+| `src/find.rs` | `Query` (plain or regex, case), `find_all`, `replace_all`, `next_after`/`prev_before`, `search_folder` (background thread) |
+| `src/findbar.rs` | The find panel UI (find, replace, folder results); returns `BarAction`s that `Supreme::find_action` applies |
 | `src/tree.rs` | `Node`: lazily read folder tree (dirs first, `.git` hidden) |
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
@@ -31,6 +35,10 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.1`.
 - **Content guess:** each matching pattern adds its weight; the winner needs ≥ `min_score` (6) and ≥ `margin` (1.5×) the runner-up, and 3+ non-empty lines. Patterns use the `regex` crate (linear time) so a user rule can't hang the UI. Measured: ~7 ms for 20 KB in release. `detect::tests::CORPUS` is the regression set; add a snippet there when a guess goes wrong.
 - **Config:** `Syntaxes::load(Some(dir))` never fails; problems are collected in `syntaxes.problems` (shown in the status bar and the Problems dialog) and the bad part is skipped. `config::Watch` polls mtimes once a second; `Supreme::reload` rebuilds everything, and `Cache` notices a new load through its generation number.
 - **Theme overrides:** syntect keeps the first rule on a score tie, so user `[scopes]` rules are placed first, latest first. `shadow()` strips the user-set properties from base rules for narrower scopes inside a user single-scope selector, so `"string" = …` beats the base's `string.quoted.double`. Tests: `theme_toml_overrides_base_and_editor_colours`, `later_user_rule_wins_a_tie`.
+- **Multiple cursors:** `Document::multi` is `Some` only with 2+ selections. Then `editing::apply_events` removes Text/Paste/Copy/Cut and editing-key events from `ctx.input` before the `TextEdit` runs and applies them to `Multi`; the TextEdit only shows the primary. Esc, a click in the editor, Ctrl+A/Z/Y drop back to one cursor. Ctrl+D from a bare caret remembers `Document::word_sel` so the next Ctrl+D matches whole words.
+- **Selections from outside the TextEdit** (find, Ctrl+D, folder hits) go through `Document::select` (applied next frame, then `scroll`). Never write `doc.text` without also giving the cursor a valid place.
+- **Focus quirks:** egui drops a widget's focus on Escape and moves it on Tab before widgets run. The editor and the find field call `set_focus_lock_filter` after showing to keep Escape/Tab. One-line fields lose focus on Enter, so check `lost_focus() && Enter` **before** `request_focus()`, and read modifiers from the Enter event, not `i.modifiers`.
+- **Painting under the text:** reserve `painter().add(Shape::Noop)` before the TextEdit and `painter().set(idx, …)` after, so match outlines and extra selections sit under the glyphs.
 - egui's `consume_shortcut` ignores extra Shift/Alt, so check the most specific shortcut first (Ctrl+Alt+Shift+P before Ctrl+Shift+P before Ctrl+P; Ctrl+Shift+S before Ctrl+S).
 - Text shown in egui's proportional font (tabs, menus) must use glyphs Ubuntu-Light has: `•` works, `●` shows as a box on Windows.
 
@@ -62,12 +70,13 @@ scripts/install-wsl.sh          # build + install exe + link launcher
 
 ## Verifying UI changes
 
-- Linux (preferred): start the X11 build with a throwaway config, then drive it:
+- Linux (preferred): run the build inside a nested X server (Xephyr), so keyboard focus doesn't depend on what the user is doing in Windows, with a throwaway config, then drive it:
   ```bash
-  SUPREME_CONFIG=/tmp/sup-cfg WAYLAND_DISPLAY= ./target/debug/supreme <path> &
-  .local-venv/bin/python scripts/ui-drive.py OUTDIR key:ctrl+n "type:<?php\necho 1;\n" key:ctrl+shift+p type:php key:Return shot:after
+  Xephyr :7 -screen 1000x720 -ac -br -noreset &
+  DISPLAY=:7 SUPREME_CONFIG=/tmp/sup-cfg WAYLAND_DISPLAY= ./target/debug/supreme <path> &
+  DISPLAY=:7 .local-venv/bin/python scripts/ui-drive.py OUTDIR click:600,300 sleep:0.5 key:ctrl+f type:foo key:alt+Return shot:after
   ```
-  It types, sends shortcuts and screenshots only the Supreme window. Stop it with `pkill -x supreme` (not `pkill -f`, which matches your own shell).
+  It clicks (`click:X,Y[,right]`), types, sends shortcuts and screenshots only the Supreme window. Click into the editor first. On WSLg's own display (no Xephyr) keys only arrive while the window has Windows focus, so runs are flaky. Stop it with `pkill -x supreme` (not `pkill -f`, which matches your own shell).
 - Windows: capture only the Supreme window's rectangle with PowerShell (`GetWindowRect` + `CopyFromScreen`), never the full screen; SendKeys can type. Both fail while the screen is locked (`LogonUI` running). Close with `taskkill.exe /F /IM supreme.exe` after typing tests (unsaved buffers block a normal close).
 - Always test with `SUPREME_CONFIG` set to a temp folder, never the user's real config.
 

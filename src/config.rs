@@ -145,6 +145,9 @@ const DETECT_TEMPLATE: &str = r##"# How Supreme guesses the language of text wit
 /// Languages set by hand, remembered per file across restarts.
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
+    /// Editor font size, set with Ctrl+= / Ctrl+-.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
     #[serde(default)]
     pub forced: BTreeMap<String, String>,
 }
@@ -160,7 +163,7 @@ impl State {
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let text = toml::to_string(self).map_err(|e| e.to_string())?;
-        let header = "# Languages set by hand with \"Set Syntax\", per file. Written by Supreme.\n";
+        let header = "# Written by Supreme: font size, and languages set by hand with \"Set Syntax\".\n";
         fs::create_dir_all(dir)
             .and_then(|()| fs::write(dir.join(STATE), format!("{header}{text}")))
             .map_err(|e| format!("{STATE}: {e}"))

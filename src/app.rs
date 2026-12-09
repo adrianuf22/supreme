@@ -7,12 +7,17 @@ use eframe::egui::{
 };
 
 use crate::config;
+use crate::cursors::{CharMap, Multi, Sel};
 use crate::document::Document;
+use crate::editing;
+use crate::find;
+use crate::findbar::{BarAction, FindBar};
 use crate::highlight::{self, Syntaxes};
 use crate::palette::{Command, Item, Palette};
 use crate::tree::Node;
 
 const FONT_SIZE: f32 = 14.0;
+const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 const MESSAGE_TTL: Duration = Duration::from_secs(5);
 /// Highlighting time per frame; the rest continues on the next frame.
 const HIGHLIGHT_BUDGET: Duration = Duration::from_millis(8);
@@ -38,6 +43,20 @@ const SC_PALETTE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::P);
 /// Ctrl+P opens the same palette until there is a "go to file".
 const SC_PALETTE_ALT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::P);
+const SC_FIND: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::F);
+const SC_REPLACE: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::F);
+const SC_FIND_NEXT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F3);
+const SC_FIND_PREV: KeyboardShortcut = KeyboardShortcut::new(Modifiers::SHIFT, Key::F3);
+const SC_SELECT_NEXT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+const SC_CURSOR_UP: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::ArrowUp);
+const SC_CURSOR_DOWN: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::ArrowDown);
+const SC_ZOOM_IN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals);
+const SC_ZOOM_IN_PLUS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus);
+const SC_ZOOM_OUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Minus);
+const SC_ZOOM_RESET: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
 const SC_SCOPE: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT).plus(Modifiers::ALT), Key::P);
 
@@ -56,6 +75,17 @@ enum Action {
     Palette(String),
     ClosePalette,
     Run(Command),
+    /// Opens the find bar; true for find and replace.
+    OpenFind(bool),
+    Find(BarAction),
+    SelectNext,
+    AddCursor { up: bool },
+    /// +1 / -1 to change the font size, 0 to reset it.
+    Zoom(i8),
+    NewEntry { dir: PathBuf, folder: bool },
+    Delete(PathBuf),
+    RefreshDir(PathBuf),
+    FindInFolder(PathBuf),
 }
 
 enum Dialog {
@@ -64,6 +94,8 @@ enum Dialog {
     ConfirmClose { doc_id: u64 },
     ConfirmQuit { error: Option<String> },
     Problems,
+    NewEntry { dir: PathBuf, folder: bool, input: String, error: Option<String> },
+    Delete { path: PathBuf, error: Option<String> },
 }
 
 pub struct Supreme {
@@ -77,6 +109,10 @@ pub struct Supreme {
     theme_names: Vec<String>,
     palette: Option<Palette>,
     show_scope: bool,
+    find: Option<FindBar>,
+    font_size: f32,
+    /// Where the editor was last frame, so a click in it can drop extra cursors.
+    editor_rect: egui::Rect,
     docs: Vec<Document>,
     active: Option<usize>,
     next_id: u64,
@@ -107,6 +143,9 @@ impl Supreme {
             theme_names,
             palette: None,
             show_scope: false,
+            find: None,
+            font_size: FONT_SIZE,
+            editor_rect: egui::Rect::NOTHING,
             docs: Vec::new(),
             active: None,
             next_id: 1,
@@ -116,6 +155,9 @@ impl Supreme {
             allow_close: false,
             title: String::new(),
         };
+        app.font_size = app.state.font_size.unwrap_or(FONT_SIZE).clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        // Ctrl+= / Ctrl+- change the editor font, not the whole UI.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         app.apply_visuals(&cc.egui_ctx);
         app.report_problems();
         app.open_paths(&paths);
@@ -396,7 +438,247 @@ impl Supreme {
                 self.focus_editor = true;
             }
             Action::Run(command) => self.run(ctx, command),
+            Action::OpenFind(replace) => self.open_find(ctx, replace),
+            Action::Find(a) => self.find_action(ctx, a),
+            Action::SelectNext => self.select_next(ctx),
+            Action::AddCursor { up } => self.add_cursor(ctx, up),
+            Action::Zoom(step) => self.zoom(step),
+            Action::NewEntry { dir, folder } => {
+                self.dialog = Some(Dialog::NewEntry { dir, folder, input: String::new(), error: None });
+            }
+            Action::Delete(path) => self.dialog = Some(Dialog::Delete { path, error: None }),
+            Action::RefreshDir(dir) => self.refresh_dir(&dir),
+            Action::FindInFolder(dir) => {
+                let query = self.find.as_ref().map(|f| f.query.text.clone());
+                match &mut self.find {
+                    Some(f) => f.reopen(None, false, Some(dir)),
+                    None => self.find = Some(FindBar::new(query.unwrap_or_default(), false, Some(dir))),
+                }
+            }
         }
+    }
+
+    // ---- editing: find, cursors, font --------------------------------------
+
+    /// The active tab's selection: the primary cursor's, with several.
+    fn selection(&self, ctx: &egui::Context, index: usize) -> Sel {
+        let doc = &self.docs[index];
+        if let Some(m) = &doc.multi {
+            return m.primary();
+        }
+        editing::selection(ctx, editor_id(doc.id)).unwrap_or(Sel::caret(doc.cursor))
+    }
+
+    fn open_find(&mut self, ctx: &egui::Context, replace: bool) {
+        // A one-line selection becomes the query, as in Sublime.
+        let prefill = self.active.and_then(|i| {
+            let sel = self.selection(ctx, i);
+            let text = &self.docs[i].text;
+            let map = CharMap::new(text);
+            let picked = &text[map.byte(sel.start())..map.byte(sel.end())];
+            (!picked.is_empty() && !picked.contains('\n') && picked.len() < 300).then(|| picked.to_owned())
+        });
+        match &mut self.find {
+            Some(f) => f.reopen(prefill, replace, None),
+            None => self.find = Some(FindBar::new(prefill.unwrap_or_default(), replace, None)),
+        }
+    }
+
+    fn find_action(&mut self, ctx: &egui::Context, action: BarAction) {
+        let sel = self.active.map(|i| self.selection(ctx, i));
+        let Some(bar) = self.find.as_mut() else { return };
+        match action {
+            BarAction::Close => {
+                self.find = None;
+                self.focus_editor = true;
+                return;
+            }
+            BarAction::SearchFolder => {
+                bar.start_folder_search();
+                return;
+            }
+            BarAction::OpenHit(k) => {
+                let Some(hit) = bar.results.hits.get(k).cloned() else { return };
+                self.open_file(&hit.path);
+                if let Some(i) = self.active.filter(|&i| self.docs[i].path.as_deref() == Some(hit.path.as_path())) {
+                    let doc = &mut self.docs[i];
+                    let line_start: usize = doc.text.split_inclusive('\n').take(hit.line).map(str::len).sum();
+                    let map = CharMap::new(&doc.text);
+                    let start = line_start + hit.column;
+                    doc.multi = None;
+                    doc.select = Some(Sel::new(map.char(start), map.char(start + hit.len)));
+                    self.focus_editor = true;
+                }
+                return;
+            }
+            _ => {}
+        }
+        let (Some(i), Some(sel)) = (self.active, sel) else { return };
+        let doc = &mut self.docs[i];
+        bar.refresh(doc.id, doc.text_hash(), &doc.text);
+        let pick = |doc: &mut Document, range: &std::ops::Range<usize>| {
+            doc.multi = None;
+            doc.select = Some(Sel::new(range.start, range.end));
+        };
+        let none = bar.char_matches.is_empty();
+        match action {
+            BarAction::FindNext => {
+                if let Some(k) = find::next_after(&bar.char_matches, sel.end()) {
+                    pick(doc, &bar.char_matches[k]);
+                }
+            }
+            BarAction::FindPrev => {
+                if let Some(k) = find::prev_before(&bar.char_matches, sel.start()) {
+                    pick(doc, &bar.char_matches[k]);
+                }
+            }
+            BarAction::FindAll => {
+                if let Some(m) = Multi::from_ranges(&bar.char_matches, sel.start()) {
+                    doc.select = Some(m.primary());
+                    doc.multi = m.is_multi().then_some(m);
+                    self.focus_editor = true;
+                }
+            }
+            BarAction::ReplaceNext => {
+                let current = bar.char_matches.iter().position(|r| *r == sel.range());
+                match (current, &bar.regex) {
+                    (Some(k), Some(re)) => {
+                        let bytes = bar.matches[k].clone();
+                        let with = bar.query.replacement(re, &doc.text, &bytes, &bar.replace);
+                        doc.text.replace_range(bytes, &with);
+                        let caret = bar.char_matches[k].start + with.chars().count();
+                        bar.refresh(doc.id, doc.text_hash(), &doc.text);
+                        match find::next_after(&bar.char_matches, caret) {
+                            Some(n) => pick(doc, &bar.char_matches[n]),
+                            None => pick(doc, &(caret..caret)),
+                        }
+                        text_edited(doc);
+                    }
+                    _ => {
+                        if let Some(k) = find::next_after(&bar.char_matches, sel.end()) {
+                            pick(doc, &bar.char_matches[k]);
+                        }
+                    }
+                }
+            }
+            BarAction::ReplaceAll => {
+                if let Some(re) = bar.regex.clone() {
+                    let (text, n) = find::replace_all(&bar.query, &re, &doc.text, &bar.replace);
+                    if n > 0 {
+                        doc.text = text;
+                        let len = doc.text.chars().count();
+                        pick(doc, &(sel.start().min(len)..sel.start().min(len)));
+                        text_edited(doc);
+                        bar.refresh(doc.id, doc.text_hash(), &doc.text);
+                    }
+                    self.info(format!("Replaced {n} {}", if n == 1 { "match" } else { "matches" }));
+                    return;
+                }
+            }
+            _ => {}
+        }
+        if none && !bar.query.text.is_empty() && bar.error.is_none() {
+            self.info("No matches");
+        }
+    }
+
+    fn select_next(&mut self, ctx: &egui::Context) {
+        let Some(i) = self.active else { return };
+        let sel = self.selection(ctx, i);
+        let doc = &mut self.docs[i];
+        let fresh = doc.multi.is_none();
+        let multi = doc.multi.get_or_insert_with(|| Multi::new(sel));
+        if fresh && doc.word_sel == Some(sel) {
+            multi.whole_word = true;
+        }
+        let found = multi.select_next(&doc.text);
+        let primary = multi.primary();
+        let single = !multi.is_multi();
+        if single {
+            // Ctrl+D on a bare caret selected its word: remember it for the next Ctrl+D.
+            doc.word_sel = multi.whole_word.then_some(primary);
+            doc.multi = None;
+        }
+        doc.select = Some(primary);
+        if !found {
+            self.info("No more matches");
+        }
+    }
+
+    fn add_cursor(&mut self, ctx: &egui::Context, up: bool) {
+        let Some(i) = self.active else { return };
+        let sel = self.selection(ctx, i);
+        let doc = &mut self.docs[i];
+        let multi = doc.multi.get_or_insert_with(|| Multi::new(sel));
+        multi.add_line(&doc.text, up);
+        doc.select = Some(multi.primary());
+        if !multi.is_multi() {
+            doc.multi = None;
+        }
+    }
+
+    fn zoom(&mut self, step: i8) {
+        let size = match step {
+            0 => FONT_SIZE,
+            s => self.font_size + f32::from(s),
+        };
+        self.font_size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        self.state.font_size = (self.font_size != FONT_SIZE).then_some(self.font_size);
+        self.info(format!("Font size {}", self.font_size));
+        if let Err(e) = self.state.save(&self.config_dir) {
+            self.error(e);
+        }
+    }
+
+    // ---- folder tree: new, delete, refresh ---------------------------------
+
+    fn refresh_dir(&mut self, dir: &Path) {
+        for root in &mut self.roots {
+            if let Some(node) = root.find_mut(dir) {
+                node.reload();
+            }
+        }
+    }
+
+    /// Creates a file or folder named `name` (may contain subfolders) in `dir`.
+    fn create_entry(&mut self, dir: &Path, name: &str, folder: bool) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Type a name".into());
+        }
+        let path = dir.join(name);
+        if path.exists() {
+            return Err(format!("{} already exists", path.display()));
+        }
+        let made = if folder {
+            std::fs::create_dir_all(&path)
+        } else {
+            path.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::File::create_new(&path).map(|_| ()))
+        };
+        made.map_err(|e| format!("Can't create {}: {e}", path.display()))?;
+        self.refresh_dir(dir);
+        if folder {
+            self.info(format!("Created {}", path.display()));
+        } else {
+            self.open_file(&path);
+        }
+        Ok(())
+    }
+
+    /// Deletes a file or folder from disk and closes its tabs.
+    fn delete_entry(&mut self, path: &Path) -> Result<(), String> {
+        let result = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        result.map_err(|e| format!("Can't delete {}: {e}", path.display()))?;
+        while let Some(i) = self.docs.iter().position(|d| d.path.as_deref().is_some_and(|p| p.starts_with(path))) {
+            self.remove(i);
+        }
+        if let Some(parent) = path.parent() {
+            self.refresh_dir(parent);
+        }
+        self.info(format!("Deleted {}", path.display()));
+        Ok(())
     }
 
     fn run(&mut self, ctx: &egui::Context, command: Command) {
@@ -422,6 +704,16 @@ impl Supreme {
                 }
             }
             Command::Quit => self.apply(ctx, Action::Quit),
+            Command::Find => self.apply(ctx, Action::OpenFind(false)),
+            Command::Replace => self.apply(ctx, Action::OpenFind(true)),
+            Command::FindNext => self.apply(ctx, Action::Find(BarAction::FindNext)),
+            Command::FindPrev => self.apply(ctx, Action::Find(BarAction::FindPrev)),
+            Command::SelectNext => self.apply(ctx, Action::SelectNext),
+            Command::CursorUp => self.apply(ctx, Action::AddCursor { up: true }),
+            Command::CursorDown => self.apply(ctx, Action::AddCursor { up: false }),
+            Command::ZoomIn => self.apply(ctx, Action::Zoom(1)),
+            Command::ZoomOut => self.apply(ctx, Action::Zoom(-1)),
+            Command::ZoomReset => self.apply(ctx, Action::Zoom(0)),
         }
     }
 
@@ -441,7 +733,17 @@ impl Supreme {
             items.push(Item::new("File: Save", shortcut(&SC_SAVE), Command::Save));
             items.push(Item::new("File: Save As…", shortcut(&SC_SAVE_AS), Command::SaveAs));
             items.push(Item::new("File: Close Tab", shortcut(&SC_CLOSE), Command::CloseTab));
+            items.push(Item::new("Find: Find…", shortcut(&SC_FIND), Command::Find));
+            items.push(Item::new("Find: Find and Replace…", shortcut(&SC_REPLACE), Command::Replace));
+            items.push(Item::new("Find: Find Next", shortcut(&SC_FIND_NEXT), Command::FindNext));
+            items.push(Item::new("Find: Find Previous", shortcut(&SC_FIND_PREV), Command::FindPrev));
+            items.push(Item::new("Selection: Select Next Occurrence", shortcut(&SC_SELECT_NEXT), Command::SelectNext));
+            items.push(Item::new("Selection: Add Cursor Above", shortcut(&SC_CURSOR_UP), Command::CursorUp));
+            items.push(Item::new("Selection: Add Cursor Below", shortcut(&SC_CURSOR_DOWN), Command::CursorDown));
         }
+        items.push(Item::new("View: Font Size Bigger", shortcut(&SC_ZOOM_IN), Command::ZoomIn));
+        items.push(Item::new("View: Font Size Smaller", shortcut(&SC_ZOOM_OUT), Command::ZoomOut));
+        items.push(Item::new("View: Font Size Reset", shortcut(&SC_ZOOM_RESET), Command::ZoomReset));
         for name in &self.theme_names {
             let hint = if name == self.syntaxes.theme_name() { "current" } else { "" };
             items.push(Item::new(format!("Theme: {name}"), hint, Command::SetTheme(name.clone())));
@@ -489,6 +791,39 @@ impl Supreme {
             return;
         }
         ctx.input_mut(|i| {
+            // Most specific first (see above).
+            if i.consume_shortcut(&SC_REPLACE) {
+                actions.push(Action::OpenFind(true));
+            }
+            if i.consume_shortcut(&SC_FIND) {
+                actions.push(Action::OpenFind(false));
+            }
+            if i.consume_shortcut(&SC_FIND_PREV) {
+                actions.push(Action::Find(BarAction::FindPrev));
+            }
+            if i.consume_shortcut(&SC_FIND_NEXT) {
+                actions.push(Action::Find(BarAction::FindNext));
+            }
+            if i.consume_shortcut(&SC_ZOOM_IN) || i.consume_shortcut(&SC_ZOOM_IN_PLUS) {
+                actions.push(Action::Zoom(1));
+            }
+            if i.consume_shortcut(&SC_ZOOM_OUT) {
+                actions.push(Action::Zoom(-1));
+            }
+            if i.consume_shortcut(&SC_ZOOM_RESET) {
+                actions.push(Action::Zoom(0));
+            }
+            if self.active.is_some() {
+                if i.consume_shortcut(&SC_SELECT_NEXT) {
+                    actions.push(Action::SelectNext);
+                }
+                if i.consume_shortcut(&SC_CURSOR_UP) {
+                    actions.push(Action::AddCursor { up: true });
+                }
+                if i.consume_shortcut(&SC_CURSOR_DOWN) {
+                    actions.push(Action::AddCursor { up: false });
+                }
+            }
             // Shift+Ctrl+S must be checked before Ctrl+S.
             if i.consume_shortcut(&SC_SAVE_AS) {
                 actions.push(Action::SaveAs);
@@ -542,6 +877,28 @@ impl Supreme {
                         ui.separator();
                         item(ui, "Quit", &SC_QUIT, Some(Action::Quit));
                     });
+                    ui.menu_button("Find", |ui| {
+                        let has_doc = self.active.is_some();
+                        let entries = [
+                            ("Find…", &SC_FIND, Action::OpenFind(false)),
+                            ("Find and Replace…", &SC_REPLACE, Action::OpenFind(true)),
+                            ("Find Next", &SC_FIND_NEXT, Action::Find(BarAction::FindNext)),
+                            ("Find Previous", &SC_FIND_PREV, Action::Find(BarAction::FindPrev)),
+                            ("Select Next Occurrence", &SC_SELECT_NEXT, Action::SelectNext),
+                            ("Add Cursor Above", &SC_CURSOR_UP, Action::AddCursor { up: true }),
+                            ("Add Cursor Below", &SC_CURSOR_DOWN, Action::AddCursor { up: false }),
+                        ];
+                        for (k, (label, sc, action)) in entries.into_iter().enumerate() {
+                            if k == 4 {
+                                ui.separator();
+                            }
+                            let button = egui::Button::new(label).shortcut_text(ui.ctx().format_shortcut(sc));
+                            if ui.add_enabled(has_doc, button).clicked() {
+                                actions.push(action);
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.menu_button("View", |ui| {
                         let palette = egui::Button::new("Command Palette…")
                             .shortcut_text(ui.ctx().format_shortcut(&SC_PALETTE));
@@ -554,6 +911,14 @@ impl Supreme {
                             actions.push(Action::Palette("Set Syntax: ".into()));
                             ui.close_menu();
                         }
+                        for (label, sc, step) in [("Font Size Bigger", &SC_ZOOM_IN, 1), ("Font Size Smaller", &SC_ZOOM_OUT, -1), ("Font Size Reset", &SC_ZOOM_RESET, 0)] {
+                            let b = egui::Button::new(label).shortcut_text(ui.ctx().format_shortcut(sc));
+                            if ui.add(b).clicked() {
+                                actions.push(Action::Zoom(step));
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
                         let label = if self.show_scope { "Hide Scope Name" } else { "Show Scope Name" };
                         let scope = egui::Button::new(label).shortcut_text(ui.ctx().format_shortcut(&SC_SCOPE));
                         if ui.add(scope).clicked() {
@@ -622,6 +987,11 @@ impl Supreme {
                             }
                             ui.separator();
                             ui.label(format!("Line {}, Column {}", doc.line, doc.column));
+                            if let Some(m) = &doc.multi {
+                                ui.separator();
+                                ui.label(RichText::new(format!("{} selections", m.sels.len())).color(Color32::from_rgb(0xff, 0xd2, 0x7a)))
+                                    .on_hover_text("Esc or a click goes back to one cursor");
+                            }
                             if self.show_scope {
                                 ui.separator();
                                 let offset = doc.text.char_indices().nth(doc.cursor).map_or(doc.text.len(), |(b, _)| b);
@@ -643,6 +1013,24 @@ impl Supreme {
                         });
                     }
                 });
+            });
+    }
+
+    fn find_panel(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let Some(bar) = self.find.as_mut() else { return };
+        if bar.poll() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let mut current = None;
+        if let Some(doc) = self.active.map(|i| &self.docs[i]) {
+            bar.refresh(doc.id, doc.text_hash(), &doc.text);
+            let sel = doc.multi.as_ref().map(|m| m.primary()).or_else(|| editing::selection(ctx, editor_id(doc.id)));
+            current = sel.and_then(|s| bar.char_matches.iter().position(|r| *r == s.range()));
+        }
+        egui::TopBottomPanel::bottom("find")
+            .frame(egui::Frame::default().fill(SIDEBAR_BG).inner_margin(egui::Margin::symmetric(8, 6)))
+            .show(ctx, |ui| {
+                actions.extend(bar.show(ui, current).into_iter().map(Action::Find));
             });
     }
 
@@ -683,6 +1071,8 @@ impl Supreme {
                                 .header_response
                                 .on_hover_text(root.path.display().to_string())
                                 .context_menu(|ui| {
+                                    entry_menu(ui, &root.path, true, true, actions);
+                                    ui.separator();
                                     if ui.button("Remove Folder from Sidebar").clicked() {
                                         actions.push(Action::RemoveFolder(i));
                                         ui.close_menu();
@@ -733,24 +1123,56 @@ impl Supreme {
                 });
 
                 // Editor
+                let find = self.find.as_ref().filter(|f| f.folder.is_none());
+                let syntaxes = &self.syntaxes;
                 let doc = &mut self.docs[active];
-                let editor_id = egui::Id::new(("editor", doc.id));
+                let editor_id = editor_id(doc.id);
                 if std::mem::take(&mut doc.fresh) {
-                    let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id).unwrap_or_default();
-                    let start = egui::text::CCursorRange::one(egui::text::CCursor::new(0));
-                    state.cursor.set_char_range(Some(start));
-                    state.store(ui.ctx(), editor_id);
+                    editing::set_selection(ui.ctx(), editor_id, Sel::caret(0));
+                }
+                if let Some(sel) = doc.select.take() {
+                    editing::set_selection(ui.ctx(), editor_id, sel);
+                    doc.scroll = true;
                 }
                 if std::mem::take(&mut self.focus_editor) {
                     ui.memory_mut(|m| m.request_focus(editor_id));
                 }
-                let font = FontId::monospace(FONT_SIZE);
-                let syntaxes = &self.syntaxes;
-                let fg = syntaxes.editor.foreground;
+                let has_focus = ui.memory(|m| m.has_focus(editor_id));
+                let mut changed = false;
+
+                // Several cursors: the editing keys go to all of them, not the TextEdit.
+                if doc.multi.is_some() {
+                    let clicked = ui.input(|i| {
+                        i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| self.editor_rect.contains(p))
+                    });
+                    if clicked {
+                        doc.multi = None;
+                    } else if has_focus && editing::cancels_multi(ui.ctx()) {
+                        let primary = doc.multi.take().map(|m| m.primary());
+                        if let Some(p) = primary {
+                            editing::set_selection(ui.ctx(), editor_id, p);
+                        }
+                    } else if has_focus {
+                        let multi = doc.multi.as_mut().expect("checked above");
+                        let (edited, any) = editing::apply_events(ui.ctx(), multi, &mut doc.text);
+                        changed |= edited;
+                        doc.scroll |= any;
+                        editing::set_selection(ui.ctx(), editor_id, multi.primary());
+                        if !multi.is_multi() {
+                            doc.multi = None;
+                        }
+                    }
+                } else if has_focus && find.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                    actions.push(Action::Find(BarAction::Close));
+                }
+
+                let font = FontId::monospace(self.font_size);
+                let colors = syntaxes.editor;
+                let fg = colors.foreground;
                 let first_line_before = first_line(&doc.text).to_owned();
-                let gutter_fg = syntaxes.editor.gutter;
                 let scroll_id = ("scroll", doc.id);
-                let Document { text, highlight: cache, language, .. } = &mut *doc;
+                let current_sel = doc.multi.as_ref().map(|m| m.primary()).or_else(|| editing::selection(ui.ctx(), editor_id));
+                let Document { text, highlight: cache, language, multi, scroll, .. } = &mut *doc;
                 let colour = !language.is_plain() && text.len() <= highlight::MAX_BYTES;
                 let language_name = language.name.clone();
                 let mut layouter = |ui: &egui::Ui, text: &str, _wrap: f32| {
@@ -766,7 +1188,7 @@ impl Supreme {
                 };
 
                 let mut cursor = None;
-                let mut changed = false;
+                let mut editor_rect = None;
                 egui::ScrollArea::both()
                     .id_salt(scroll_id)
                     .auto_shrink(false)
@@ -778,10 +1200,12 @@ impl Supreme {
                             let gutter: Vec<String> = (1..=lines).map(|n| format!("{n:>width$}")).collect();
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(gutter.join("\n")).font(font.clone()).color(gutter_fg),
+                                    RichText::new(gutter.join("\n")).font(font.clone()).color(colors.gutter),
                                 )
                                 .selectable(false),
                             );
+                            // Reserved now, filled after: find matches and extra selections go under the text.
+                            let under = ui.painter().add(egui::Shape::Noop);
                             let out = egui::TextEdit::multiline(text)
                                 .id(editor_id)
                                 .code_editor()
@@ -793,9 +1217,51 @@ impl Supreme {
                                 .layouter(&mut layouter)
                                 .show(ui);
                             cursor = out.cursor_range.map(|r| r.primary.ccursor.index);
-                            changed = out.response.changed();
+                            changed |= out.response.changed();
+                            // Keep focus on Escape (egui would drop it), so Escape can
+                            // drop the extra cursors or close the find bar.
+                            ui.memory_mut(|m| {
+                                m.set_focus_lock_filter(
+                                    editor_id,
+                                    egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
+                                )
+                            });
+                            editor_rect = Some(out.response.rect);
+
+                            let rows = editing::Rows::new(&out.galley);
+                            let origin = out.galley_pos;
+                            let clip = ui.clip_rect();
+                            let mut shapes = Vec::new();
+                            if let Some(bar) = find {
+                                let gold = |a: u8| Color32::from_rgba_unmultiplied(0xff, 0xd2, 0x7a, a);
+                                for r in &bar.char_matches {
+                                    let current = current_sel.is_some_and(|s| s.range() == *r);
+                                    for rect in rows.range_rects(&out.galley, origin, r.clone(), clip) {
+                                        if current {
+                                            shapes.push(egui::Shape::rect_filled(rect, 2.0, gold(0x60)));
+                                            shapes.push(egui::Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0, gold(0xff)), egui::StrokeKind::Outside));
+                                        } else {
+                                            shapes.push(egui::Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0, gold(0x90)), egui::StrokeKind::Outside));
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(m) = multi.as_ref() {
+                                shapes.extend(editing::multi_backgrounds(&rows, &out.galley, origin, m, clip, colors.selection));
+                                editing::paint_carets(ui.painter(), &rows, &out.galley, origin, m, colors.caret);
+                            }
+                            ui.painter().set(under, egui::Shape::Vec(shapes));
+
+                            if std::mem::take(scroll) {
+                                let head = multi.as_ref().map(|m| m.primary().head).or(current_sel.map(|s| s.head)).unwrap_or(0);
+                                let at = rows.caret(&out.galley, origin, head);
+                                ui.scroll_to_rect(at.expand2(egui::vec2(40.0, 0.0)), Some(egui::Align::Center));
+                            }
                         });
                     });
+                if let Some(r) = editor_rect {
+                    self.editor_rect = r;
+                }
 
                 // In a buffer whose file name didn't decide its language, typing
                 // `<?php` or a shebang switches at once; other edits get a
@@ -807,6 +1273,9 @@ impl Supreme {
                     } else {
                         doc.detect_due = Some(Instant::now() + DETECT_DELAY);
                     }
+                }
+                if changed {
+                    doc.word_sel = None;
                 }
                 if let Some(index) = cursor {
                     doc.set_cursor(index);
@@ -825,8 +1294,11 @@ impl Supreme {
                 let modal = egui::Modal::new("open_folder".into()).show(ctx, |ui| {
                     ui.heading("Add Folder");
                     let r = ui.add(egui::TextEdit::singleline(&mut input).desired_width(420.0));
-                    r.request_focus();
+                    // Check Enter before taking focus back: Enter is what made the field lose it.
                     submit |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !submit {
+                        r.request_focus();
+                    }
                     if let Some(e) = &error {
                         ui.colored_label(ERROR_FG, e);
                     }
@@ -860,8 +1332,11 @@ impl Supreme {
                 let modal = egui::Modal::new("save_as".into()).show(ctx, |ui| {
                     ui.heading(format!("Save {} as", self.docs[index].name()));
                     let r = ui.add(egui::TextEdit::singleline(&mut input).desired_width(420.0));
-                    r.request_focus();
+                    // Check Enter before taking focus back: Enter is what made the field lose it.
                     submit |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !submit {
+                        r.request_focus();
+                    }
                     if let Some(e) = &error {
                         ui.colored_label(ERROR_FG, e);
                     }
@@ -937,6 +1412,84 @@ impl Supreme {
                     Some(_) => {}
                     None if modal.should_close() => {}
                     None => next = Some(Dialog::ConfirmClose { doc_id }),
+                }
+            }
+
+            Dialog::NewEntry { dir, folder, mut input, mut error } => {
+                let mut submit = false;
+                let what = if folder { "folder" } else { "file" };
+                let modal = egui::Modal::new("new_entry".into()).show(ctx, |ui| {
+                    ui.heading(format!("New {what} in {}", dir.file_name().map_or(dir.display().to_string(), |n| n.to_string_lossy().into_owned())));
+                    ui.label(RichText::new(dir.display().to_string()).weak().small());
+                    let r = ui.add(egui::TextEdit::singleline(&mut input).desired_width(420.0).hint_text("name (a/b/c.txt makes folders)"));
+                    // Check Enter before taking focus back: Enter is what made the field lose it.
+                    submit |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if !submit {
+                        r.request_focus();
+                    }
+                    if let Some(e) = &error {
+                        ui.colored_label(ERROR_FG, e);
+                    }
+                    ui.horizontal(|ui| {
+                        submit |= ui.button("Create").clicked();
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                if modal.should_close() {
+                    keep = false;
+                }
+                if submit {
+                    match self.create_entry(&dir, &input, folder) {
+                        Ok(()) => keep = false,
+                        Err(e) => error = Some(e),
+                    }
+                }
+                if keep {
+                    next = Some(Dialog::NewEntry { dir, folder, input, error });
+                }
+            }
+
+            Dialog::Delete { path, mut error } => {
+                let is_dir = path.is_dir();
+                let open: Vec<&Document> = self.docs.iter().filter(|d| d.path.as_deref().is_some_and(|p| p.starts_with(&path))).collect();
+                let unsaved = open.iter().any(|d| d.is_dirty());
+                let open_count = open.len();
+                let mut choice = None;
+                let modal = egui::Modal::new("delete".into()).show(ctx, |ui| {
+                    let name = path.file_name().map_or(path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    ui.heading(format!("Delete {name}?"));
+                    ui.label(RichText::new(path.display().to_string()).weak().small());
+                    let what = if is_dir { "This folder and everything in it are" } else { "The file is" };
+                    ui.label(format!("{what} deleted from disk for good, not moved to the Recycle Bin."));
+                    if open_count > 0 {
+                        let tabs = if open_count == 1 { "Its open tab closes".to_owned() } else { format!("Its {open_count} open tabs close") };
+                        let lost = if unsaved { ", and unsaved changes are lost" } else { "" };
+                        ui.colored_label(ERROR_FG, format!("{tabs}{lost}."));
+                    }
+                    if let Some(e) = &error {
+                        ui.colored_label(ERROR_FG, e);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Delete").color(ERROR_FG)).clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+                match choice {
+                    Some(true) => {
+                        if let Err(e) = self.delete_entry(&path) {
+                            error = Some(e);
+                            next = Some(Dialog::Delete { path, error });
+                        }
+                    }
+                    Some(false) => {}
+                    None if modal.should_close() => {}
+                    None => next = Some(Dialog::Delete { path, error }),
                 }
             }
 
@@ -1088,6 +1641,7 @@ impl eframe::App for Supreme {
         self.shortcuts(ctx, &mut actions);
         self.menu_bar(ctx, &mut actions);
         self.status_bar(ctx, &mut actions);
+        self.find_panel(ctx, &mut actions);
         self.sidebar(ctx, &mut actions);
         self.editor_area(ctx, &mut actions);
         if self.palette.is_some() {
@@ -1107,19 +1661,52 @@ impl eframe::App for Supreme {
 
 fn tree_node(ui: &mut egui::Ui, node: &mut Node, active: Option<&Path>, actions: &mut Vec<Action>) {
     if node.is_dir {
-        egui::CollapsingHeader::new(&node.name)
-            .id_salt(&node.path)
-            .show(ui, |ui| {
-                for child in node.children() {
-                    tree_node(ui, child, active, actions);
-                }
-            });
-    } else if ui
-        .selectable_label(active == Some(node.path.as_path()), &node.name)
-        .on_hover_text(node.path.display().to_string())
-        .clicked()
-    {
-        actions.push(Action::OpenFile(node.path.clone()));
+        let header = egui::CollapsingHeader::new(&node.name).id_salt(&node.path).show(ui, |ui| {
+            for child in node.children() {
+                tree_node(ui, child, active, actions);
+            }
+        });
+        header.header_response.context_menu(|ui| entry_menu(ui, &node.path, true, false, actions));
+    } else {
+        let r = ui
+            .selectable_label(active == Some(node.path.as_path()), &node.name)
+            .on_hover_text(node.path.display().to_string());
+        if r.clicked() {
+            actions.push(Action::OpenFile(node.path.clone()));
+        }
+        r.context_menu(|ui| entry_menu(ui, &node.path, false, false, actions));
+    }
+}
+
+/// Right-click menu of a sidebar entry. New entries and searches go in the
+/// folder itself, or in a file's folder.
+fn entry_menu(ui: &mut egui::Ui, path: &Path, is_dir: bool, is_root: bool, actions: &mut Vec<Action>) {
+    let dir = if is_dir { path.to_path_buf() } else { path.parent().map(Path::to_path_buf).unwrap_or_default() };
+    let mut item = |ui: &mut egui::Ui, label: &str, action: Action| {
+        if ui.button(label).clicked() {
+            actions.push(action);
+            ui.close_menu();
+        }
+    };
+    item(ui, "New File…", Action::NewEntry { dir: dir.clone(), folder: false });
+    item(ui, "New Folder…", Action::NewEntry { dir: dir.clone(), folder: true });
+    if !is_root {
+        let label = if is_dir { "Delete Folder…" } else { "Delete File…" };
+        item(ui, label, Action::Delete(path.to_path_buf()));
+    }
+    ui.separator();
+    item(ui, "Refresh Folder", Action::RefreshDir(dir.clone()));
+    item(ui, "Find in Folder…", Action::FindInFolder(dir));
+}
+
+fn editor_id(doc_id: u64) -> egui::Id {
+    egui::Id::new(("editor", doc_id))
+}
+
+/// After a change made outside the TextEdit: guess the language again soon.
+fn text_edited(doc: &mut Document) {
+    if !doc.language.is_settled() {
+        doc.detect_due = Some(Instant::now() + DETECT_DELAY);
     }
 }
 

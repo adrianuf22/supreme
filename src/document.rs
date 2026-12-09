@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::cursors::{Multi, Sel};
 use crate::highlight;
 
 /// One open buffer: a file on disk or an untitled scratch buffer.
@@ -26,6 +27,14 @@ pub struct Document {
     /// When to guess the language again after an edit (debounced).
     pub detect_due: Option<Instant>,
     pub highlight: highlight::Cache,
+    /// Extra cursors (Ctrl+D, Ctrl+Alt+Up/Down); None with a single cursor.
+    pub multi: Option<Multi>,
+    /// A selection to apply to the editor next frame, then scroll to.
+    pub select: Option<Sel>,
+    pub scroll: bool,
+    /// The word Ctrl+D selected from a bare caret: the next Ctrl+D then
+    /// matches whole words only.
+    pub word_sel: Option<Sel>,
 }
 
 impl Document {
@@ -43,6 +52,10 @@ impl Document {
             forced: None,
             detect_due: None,
             highlight: highlight::Cache::default(),
+            multi: None,
+            select: None,
+            scroll: false,
+            word_sel: None,
         }
     }
 
@@ -67,6 +80,10 @@ impl Document {
                 .unwrap_or_else(|| p.display().to_string()),
             None => "untitled".into(),
         }
+    }
+
+    pub fn text_hash(&self) -> u64 {
+        hash(&self.text)
     }
 
     pub fn is_dirty(&self) -> bool {

@@ -20,6 +20,16 @@ pub enum Command {
     SaveAs,
     CloseTab,
     Quit,
+    Find,
+    Replace,
+    FindNext,
+    FindPrev,
+    SelectNext,
+    CursorUp,
+    CursorDown,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
 }
 
 pub struct Item {

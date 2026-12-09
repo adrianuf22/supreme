@@ -3,8 +3,12 @@
 
 mod app;
 mod config;
+mod cursors;
 mod detect;
 mod document;
+mod editing;
+mod find;
+mod findbar;
 mod highlight;
 mod ipc;
 mod palette;

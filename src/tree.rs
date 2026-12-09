@@ -25,6 +25,23 @@ impl Node {
         }
     }
 
+    /// The node for `path`, if it is this one or a loaded descendant.
+    pub fn find_mut(&mut self, path: &Path) -> Option<&mut Node> {
+        if self.path == path {
+            return Some(self);
+        }
+        if !path.starts_with(&self.path) {
+            return None;
+        }
+        self.children.as_mut()?.iter_mut().find_map(|c| c.find_mut(path))
+    }
+
+    /// Forgets the children so they are read again when next shown.
+    pub fn reload(&mut self) {
+        self.is_dir = self.path.is_dir();
+        self.children = None;
+    }
+
     pub fn children(&mut self) -> &mut Vec<Node> {
         let path = &self.path;
         self.children.get_or_insert_with(|| read_children(path))
@@ -65,6 +82,10 @@ mod tests {
         let names: Vec<_> = root.children().iter().map(|n| n.name.clone()).collect();
         assert_eq!(names, ["src", "A.txt", "b.txt"]);
         assert_eq!(root.children()[0].children()[0].name, "main.rs");
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        root.find_mut(&dir.join("src")).unwrap().reload();
+        assert_eq!(root.children()[0].children().len(), 2, "reload reads the folder again");
+        assert!(root.find_mut(&dir.join("nope")).is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

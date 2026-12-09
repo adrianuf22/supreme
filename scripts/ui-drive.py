@@ -6,6 +6,7 @@ usage: scripts/ui-drive.py OUTDIR STEP...
   a step is one of:
     type:TEXT        type text (\\n for Enter)
     key:COMBO        e.g. key:ctrl+shift+p, key:Return, key:ctrl+Home
+    click:X,Y[,right] click at a point in the window (window pixels)
     sleep:SECONDS
     shot:NAME        screenshot of the Supreme window only -> OUTDIR/NAME.png
 """
@@ -99,6 +100,19 @@ def key(combo):
     press(keysym, mods)
 
 
+def click(arg):
+    parts = arg.split(",")
+    x, y = int(parts[0]), int(parts[1])
+    button = 3 if len(parts) > 2 and parts[2] == "right" else 1
+    pos = root.translate_coords(win, x, y)
+    xtest.fake_input(d, X.MotionNotify, x=pos.x, y=pos.y)
+    d.sync()
+    time.sleep(0.1)
+    xtest.fake_input(d, X.ButtonPress, button)
+    xtest.fake_input(d, X.ButtonRelease, button)
+    d.sync()
+
+
 out = sys.argv[1]
 for step in sys.argv[2:]:
     kind, _, arg = step.partition(":")
@@ -107,6 +121,8 @@ for step in sys.argv[2:]:
         type_text(arg.replace("\\n", "\n"))
     elif kind == "key":
         key(arg)
+    elif kind == "click":
+        click(arg)
     elif kind == "sleep":
         time.sleep(float(arg))
     elif kind == "shot":
