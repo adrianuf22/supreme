@@ -9,7 +9,7 @@ My own text editor: small, fast to start, and keyboard-driven. Written in Rust
 with [egui/eframe](https://github.com/emilk/egui). Runs on Linux and Windows,
 with a `subl`-style launcher for WSL.
 
-> **Status:** `0.1.0-beta.1`, the first MVP beta. Expect rough edges.
+> **Status:** `0.1.0-beta.2`, the second MVP beta. Expect rough edges.
 
 ## Features
 
