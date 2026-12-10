@@ -102,6 +102,9 @@ add-zsh-hook precmd __sup_precmd
 /// macOS, where terminals start login shells.
 const ZSH_LAUNCH: &str = concat!(
     "export TERM=xterm-256color COLORTERM=truecolor; ",
+    // Started from Terminal.app these are inherited, and macOS's /etc/zshrc
+    // would then keep session files in the temporary ZDOTDIR.
+    "unset TERM_PROGRAM TERM_SESSION_ID; ",
     "if [ -n \"${ZDOTDIR+x}\" ]; then export _SUP_ZDOTDIR=$ZDOTDIR; fi; ",
     "d=$(mktemp -d \"${TMPDIR:-/tmp}/supreme-zsh.XXXXXX\") || exit 1; ",
     "export _SUP_TMP=$d; ",
@@ -218,6 +221,10 @@ fn launch_for(settings: &Settings, dir: &Path, os: Os) -> Launch {
         let launch = ZSH_LAUNCH.replace("exec zsh -i", &format!("exec {} {flags}", sh_quote(&program)));
         args.extend(["-f".into(), "-c".into(), launch, base64(ZSH_HOOKS), base64(&zsh_shim(".zshenv")), base64(&zsh_shim(".zprofile"))]);
         hooks = true;
+    } else if base == "zsh" && !custom_args && os == Os::Mac {
+        // Without the hooks, still a login shell on macOS: an app started from
+        // Finder only has a minimal PATH until /etc/zprofile and ~/.zprofile run.
+        args.push("-l".into());
     }
     if !windows {
         env.insert("TERM".into(), "xterm-256color".into());
@@ -517,7 +524,9 @@ mod tests {
         let off = Settings { shell: "bash".into(), integration: false, ..Settings::default() };
         assert!(!launch_for(&off, Path::new("/tmp"), Os::Unix).hooks);
         let off_zsh = Settings { shell: "zsh".into(), integration: false, ..Settings::default() };
-        assert!(!launch_for(&off_zsh, Path::new("/tmp"), Os::Unix).hooks);
+        let l = launch_for(&off_zsh, Path::new("/tmp"), Os::Unix);
+        assert!(!l.hooks && l.args.is_empty());
+        assert_eq!(launch_for(&off_zsh, Path::new("/tmp"), Os::Mac).args, ["-l"]);
     }
 
     #[test]
