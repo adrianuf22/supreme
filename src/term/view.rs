@@ -226,13 +226,16 @@ pub fn show(
                     scroll_bottom(engine);
                 }
                 egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.mac_cmd => {
-                    // On macOS, Option (alt) types symbols like ~, @, [, { and dead keys.
-                    let key_mods = if cfg!(target_os = "macos") && modifiers.alt && !modifiers.ctrl {
-                        egui::Modifiers { alt: false, ..modifiers }
+                    let app_cursor = mode.contains(TermMode::APP_CURSOR);
+                    // On macOS, Option with a key that types (letters, digits,
+                    // punctuation) gives symbols like ~ @ [ { and dead keys: let the
+                    // text through. With arrows, Backspace, Enter… it stays Alt.
+                    let no_alt = egui::Modifiers { alt: false, ..modifiers };
+                    let key_mods = if mac && modifiers.alt && !modifiers.ctrl && keys::encode(key, no_alt, app_cursor).is_none() {
+                        no_alt
                     } else {
                         modifiers
                     };
-                    let app_cursor = mode.contains(TermMode::APP_CURSOR);
                     if let Some(bytes) = keys::encode(key, key_mods, app_cursor) {
                         state.skip_text = key_mods.alt && !key_mods.ctrl && bytes.first() == Some(&0x1b) && bytes.len() == 2;
                         if key == Key::PageUp && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
