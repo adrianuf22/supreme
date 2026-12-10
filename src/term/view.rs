@@ -230,14 +230,17 @@ pub fn show(
                     // On macOS, Option with a key that types (letters, digits,
                     // punctuation) gives symbols like ~ @ [ { and dead keys: let the
                     // text through. With arrows, Backspace, Enter… it stays Alt.
-                    let no_alt = egui::Modifiers { alt: false, ..modifiers };
-                    let key_mods = if mac && modifiers.alt && !modifiers.ctrl && keys::encode(key, no_alt, app_cursor).is_none() {
-                        no_alt
+                    let types_text = keys::types_text(key, modifiers, app_cursor);
+                    let key_mods = if mac && modifiers.alt && !modifiers.ctrl && types_text {
+                        egui::Modifiers { alt: false, ..modifiers }
                     } else {
                         modifiers
                     };
                     if let Some(bytes) = keys::encode(key, key_mods, app_cursor) {
-                        state.skip_text = key_mods.alt && !key_mods.ctrl && bytes.first() == Some(&0x1b) && bytes.len() == 2;
+                        // Alt+letter went out as ESC + letter: drop the letter's text
+                        // event. Only for keys that type, or the flag would linger and
+                        // eat the next character (after Alt+Backspace, say).
+                        state.skip_text = key_mods.alt && !key_mods.ctrl && types_text;
                         if key == Key::PageUp && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
                             engine.term.lock().scroll_display(Scroll::PageUp);
                         } else if key == Key::PageDown && modifiers.shift && !mode.contains(TermMode::ALT_SCREEN) {
