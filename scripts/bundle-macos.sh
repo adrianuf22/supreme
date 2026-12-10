@@ -46,9 +46,11 @@ app="$out/Supreme.app"
 
 # Replace a previous build. The path always ends in /Supreme.app (set just
 # above), and it's only removed when it really is an app bundle (it has
-# Contents/Info.plist), so a typo in OUT_DIR can't delete anything else.
+# Contents/Info.plist) or holds no files at all (a run stopped right after
+# mkdir), so a typo in OUT_DIR can't delete anything else.
 if [[ -e $app ]]; then
-    if [[ $app != */Supreme.app || ! -f $app/Contents/Info.plist ]]; then
+    if [[ $app != */Supreme.app ]] ||
+        { [[ ! -f $app/Contents/Info.plist ]] && [[ -n $(find "$app" ! -type d | head -n 1) ]]; }; then
         echo "bundle-macos: $app doesn't look like a Supreme.app; not touching it" >&2
         exit 1
     fi

@@ -138,9 +138,13 @@ done
 if [[ $(uname -s) == Darwin && $exe == */Contents/MacOS/* ]]; then
     env_args=()
     for var in SUPREME_CONFIG XDG_CONFIG_HOME SHELL PATH LANG LC_ALL; do
-        if [[ -n ${!var:-} ]]; then
-            env_args+=(--env "$var=${!var}")
+        value=${!var:-}
+        [[ -n $value ]] || continue
+        # The app starts in /, so a relative config folder is made absolute.
+        if [[ ($var == SUPREME_CONFIG || $var == XDG_CONFIG_HOME) && $value != /* ]]; then
+            value=$PWD/$value
         fi
+        env_args+=(--env "$var=$value")
     done
     exec open -n -a "${exe%%/Contents/MacOS/*}" ${env_args[@]+"${env_args[@]}"} --args ${args[@]+"${args[@]}"}
 fi
