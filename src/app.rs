@@ -2322,13 +2322,18 @@ fn first_line(text: &str) -> &str {
 /// cancelled.
 fn pick_folder_macos() -> Option<PathBuf> {
     let out = std::process::Command::new("osascript")
-        .args(["-e", "POSIX path of (choose folder with prompt \"Add Folder\")"])
+        // `activate` brings osascript's panel in front of the Supreme window.
+        .args(["-e", "activate", "-e", "POSIX path of (choose folder with prompt \"Add Folder\")"])
         .output()
         .ok()?;
     if !out.status.success() {
         return None;
     }
-    let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    // Only the line break goes: a folder name may end in a space. The path
+    // ends in `/`, which `/` itself keeps.
+    let out = String::from_utf8_lossy(&out.stdout);
+    let path = out.trim_end_matches(['\n', '\r']);
+    let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
