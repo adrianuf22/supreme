@@ -5,17 +5,23 @@
 #
 # --universal builds for Apple Silicon and Intel and joins them with lipo
 # (needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin`).
-# OUT_DIR defaults to target/macos. Used by install-macos.sh and CI.
+# OUT_DIR is relative to where you run it from; it defaults to target/macos
+# in the repository. Used by install-macos.sh and CI.
 set -euo pipefail
-
-cd "$(dirname "$0")/.."
 
 universal=false
 if [[ ${1-} == --universal ]]; then
     universal=true
     shift
 fi
-out=${1:-target/macos}
+out=${1:-}
+# Make OUT_DIR absolute before moving to the repository.
+if [[ -n $out && $out != /* ]]; then
+    out=$PWD/$out
+fi
+
+cd "$(dirname "$0")/.."
+out=${out:-$PWD/target/macos}
 
 if $universal; then
     targets=(aarch64-apple-darwin x86_64-apple-darwin)

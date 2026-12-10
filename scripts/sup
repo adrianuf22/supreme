@@ -53,26 +53,32 @@ find_exe() {
     esac
 }
 
+# The physical path of an existing folder. CDPATH is cleared so `cd` neither
+# looks elsewhere nor prints the folder.
+real_dir() {
+    (CDPATH= cd -- "$1" && pwd -P)
+}
+
+# Like GNU `realpath -m`: absolute, even when the file or its folders don't
+# exist yet.
 abs_path() {
     local p=$1
     if [[ -d $p ]]; then
-        (cd "$p" && pwd -P)
+        real_dir "$p"
         return
     fi
-    local dir base
-    dir=$(dirname "$p")
-    base=$(basename "$p")
-    if [[ -d $dir ]]; then
-        printf '%s/%s\n' "$(cd "$dir" && pwd -P)" "$base"
-    else
-        # Walk up until an existing parent is found (works without GNU realpath -m).
-        local tail=$base cur=$dir
-        while [[ ! -d $cur && $cur != "/" && $cur != "." ]]; do
-            tail="$(basename "$cur")/$tail"
-            cur=$(dirname "$cur")
-        done
-        printf '%s/%s\n' "$(cd "$cur" && pwd -P)" "$tail"
-    fi
+    # Walk up to the first folder that exists, keeping the rest as is.
+    local tail cur
+    tail=$(basename -- "$p")
+    cur=$(dirname -- "$p")
+    while [[ ! -d $cur ]]; do
+        tail="$(basename -- "$cur")/$tail"
+        cur=$(dirname -- "$cur")
+    done
+    # `/` plus a name must not become `//name`.
+    local dir
+    dir=$(real_dir "$cur")
+    printf '%s/%s\n' "${dir%/}" "$tail"
 }
 
 to_windows() {
