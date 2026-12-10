@@ -328,8 +328,12 @@ Terminals use the theme's background, text, caret and selection colours.
   - There is no font fallback: Chinese, Japanese, Korean and emoji show as
     boxes. Box drawing, arrows and accents are fine.
   - Bold text draws in the normal weight.
-  - On macOS, Option types symbols (`~ @ [ {`, accents) instead of acting as
-    Meta, so Option+B / Option+F don't move by word in the shell.
+  - On macOS, Option with a letter, digit or punctuation types its symbol
+    (`~ @ [ {`, accents) instead of acting as Meta, so Option+B / Option+F
+    don't move by word in the shell. With arrows, Backspace or Enter it still
+    acts as Alt.
+  - On macOS, bash with `integration = true` reads `~/.bashrc` but not
+    `~/.bash_profile`. zsh starts as a login shell, as in Terminal.
 
 ## Development notes
 
