@@ -52,12 +52,32 @@ PROMPT_COMMAND="__sup_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND};__sup_arm"
 const BASH_LAUNCH: &str =
     "export TERM=xterm-256color COLORTERM=truecolor; exec bash --rcfile <(printf %s \"$0\" | base64 -d) -i";
 
-/// Sourced instead of `~/.zshrc` (which it sources first). `preexec` runs
-/// before each command; `precmd` after it, with its exit status.
-const ZSH_HOOKS: &str = r#"rm -rf -- "$_SUP_TMP"
+/// zsh reads its startup files from `$ZDOTDIR`, so Supreme points it at a
+/// temporary folder holding these three: `.zshenv` and `.zprofile` source the
+/// user's own, then `.zshrc` (`ZSH_HOOKS`) puts the user's `ZDOTDIR` back,
+/// removes the folder, sources the user's `.zshrc` and adds the hooks.
+/// `_SUP_ZDOTDIR` carries the user's `ZDOTDIR` between them, including one
+/// set in `~/.zshenv`.
+fn zsh_shim(file: &str) -> String {
+    format!(
+        r#"if [ -n "${{_SUP_ZDOTDIR+x}}" ]; then ZDOTDIR=$_SUP_ZDOTDIR; else unset ZDOTDIR; fi
+[ -f "${{ZDOTDIR:-$HOME}}/{file}" ] && . "${{ZDOTDIR:-$HOME}}/{file}"
+if [ -n "${{ZDOTDIR+x}}" ]; then export _SUP_ZDOTDIR=$ZDOTDIR; else unset _SUP_ZDOTDIR; fi
+ZDOTDIR=$_SUP_TMP
+"#
+    )
+}
+
+/// The temporary `.zshrc`. `preexec` runs before each command; `precmd`
+/// after it, with its exit status.
+const ZSH_HOOKS: &str = r#"if [ -n "${_SUP_ZDOTDIR+x}" ]; then ZDOTDIR=$_SUP_ZDOTDIR; else unset ZDOTDIR; fi
+unset _SUP_ZDOTDIR
+# A history file the system set inside the temporary folder (macOS's
+# /etc/zshrc does) moves to the user's folder; one the user chose stays.
+case ${HISTFILE-} in "$_SUP_TMP"/*) HISTFILE=${ZDOTDIR:-$HOME}/${HISTFILE##*/} ;; esac
+# The folder came from mktemp in ZSH_LAUNCH and holds only these files.
+[ -n "$_SUP_TMP" ] && rm -rf -- "$_SUP_TMP"
 unset _SUP_TMP
-if [ -n "${_SUP_ZDOTDIR+x}" ]; then ZDOTDIR=$_SUP_ZDOTDIR; unset _SUP_ZDOTDIR; else unset ZDOTDIR; fi
-HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
 [ -f "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc"
 __sup_ran=
 __sup_title() { printf '\033]2;__supreme__:%s\007' "$1"; }
@@ -76,23 +96,41 @@ add-zsh-hook preexec __sup_preexec
 add-zsh-hook precmd __sup_precmd
 "#;
 
-/// Starts zsh with the hooks via a temporary `ZDOTDIR` that deletes itself on startup.
+/// Run with `zsh -f -c` (`-f`: none of the user's files, so `.zshenv` is
+/// read once, by the shim). `$0`, `$1`, `$2`: base64 of the `.zshrc`,
+/// `.zshenv` and `.zprofile` to write. `exec zsh -i` gets ` -l` added on
+/// macOS, where terminals start login shells.
 const ZSH_LAUNCH: &str = concat!(
     "export TERM=xterm-256color COLORTERM=truecolor; ",
-    "[ -n \"${ZDOTDIR+x}\" ] && export _SUP_ZDOTDIR=$ZDOTDIR; ",
+    "if [ -n \"${ZDOTDIR+x}\" ]; then export _SUP_ZDOTDIR=$ZDOTDIR; fi; ",
     "d=$(mktemp -d \"${TMPDIR:-/tmp}/supreme-zsh.XXXXXX\") || exit 1; ",
     "export _SUP_TMP=$d; ",
     "printf %s \"$0\" | base64 -d > \"$d/.zshrc\"; ",
-    "printf '%s\\n' ",
-    "'[ -n \"${_SUP_ZDOTDIR+x}\" ] && ZDOTDIR=$_SUP_ZDOTDIR || unset ZDOTDIR' ",
-    "'[ -f \"${ZDOTDIR:-$HOME}/.zshenv\" ] && . \"${ZDOTDIR:-$HOME}/.zshenv\"' ",
-    "'ZDOTDIR=$_SUP_TMP' > \"$d/.zshenv\"; ",
-    "printf '%s\\n' ",
-    "'[ -n \"${_SUP_ZDOTDIR+x}\" ] && ZDOTDIR=$_SUP_ZDOTDIR || unset ZDOTDIR' ",
-    "'[ -f \"${ZDOTDIR:-$HOME}/.zprofile\" ] && . \"${ZDOTDIR:-$HOME}/.zprofile\"' ",
-    "'ZDOTDIR=$_SUP_TMP' > \"$d/.zprofile\"; ",
-    "ZDOTDIR=$d exec zsh -li",
+    "printf %s \"$1\" | base64 -d > \"$d/.zshenv\"; ",
+    "printf %s \"$2\" | base64 -d > \"$d/.zprofile\"; ",
+    "ZDOTDIR=$d exec zsh -i",
 );
+
+/// Where Supreme runs: decides the default shell and how it's started.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Os {
+    Windows,
+    Mac,
+    /// Linux and other Unix-likes.
+    Unix,
+}
+
+impl Os {
+    fn current() -> Self {
+        if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Mac
+        } else {
+            Os::Unix
+        }
+    }
+}
 
 /// `terminal.toml`.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -114,11 +152,11 @@ impl Default for Settings {
 
 impl Settings {
     /// The program, with the platform default filled in.
-    fn program_for(&self, windows: bool) -> String {
+    fn program_for(&self, os: Os) -> String {
         if !self.shell.trim().is_empty() {
             return self.shell.trim().to_owned();
         }
-        if windows {
+        if os == Os::Windows {
             "wsl.exe".into()
         } else {
             std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/bash".into())
@@ -140,11 +178,12 @@ pub struct Launch {
 }
 
 pub fn launch(settings: &Settings, dir: &Path) -> Launch {
-    launch_for(settings, dir, cfg!(windows))
+    launch_for(settings, dir, Os::current())
 }
 
-fn launch_for(settings: &Settings, dir: &Path, windows: bool) -> Launch {
-    let program = settings.program_for(windows);
+fn launch_for(settings: &Settings, dir: &Path, os: Os) -> Launch {
+    let windows = os == Os::Windows;
+    let program = settings.program_for(os);
     let base = program_name(&program);
     let mut env = HashMap::new();
     let mut args = settings.args.clone();
@@ -175,7 +214,9 @@ fn launch_for(settings: &Settings, dir: &Path, windows: bool) -> Launch {
         args.extend(["-c".into(), BASH_LAUNCH.replace("exec bash", &format!("exec {}", sh_quote(&program))), base64(BASH_HOOKS)]);
         hooks = true;
     } else if base == "zsh" && !custom_args && settings.integration {
-        args.extend(["-c".into(), ZSH_LAUNCH.replace("exec zsh -li", &format!("exec {} -li", sh_quote(&program))), base64(ZSH_HOOKS)]);
+        let flags = if os == Os::Mac { "-li" } else { "-i" };
+        let launch = ZSH_LAUNCH.replace("exec zsh -i", &format!("exec {} {flags}", sh_quote(&program)));
+        args.extend(["-f".into(), "-c".into(), launch, base64(ZSH_HOOKS), base64(&zsh_shim(".zshenv")), base64(&zsh_shim(".zprofile"))]);
         hooks = true;
     }
     if !windows {
@@ -438,7 +479,7 @@ mod tests {
 
     #[test]
     fn wsl_launch_has_folder_and_hooks() {
-        let l = launch_for(&s(""), Path::new(r"\\wsl.localhost\Ubuntu\home\me\p q"), true);
+        let l = launch_for(&s(""), Path::new(r"\\wsl.localhost\Ubuntu\home\me\p q"), Os::Windows);
         assert_eq!(l.program, "wsl.exe");
         assert_eq!(l.cwd, None);
         assert_eq!(&l.args[..4], ["-d", "Ubuntu", "--cd", "\"/home/me/p q\""]);
@@ -449,28 +490,34 @@ mod tests {
         assert_eq!(l.distro.as_deref(), Some("Ubuntu"));
         // Own arguments: used as they are, no hooks.
         let own = Settings { shell: "wsl.exe".into(), args: vec!["-d".into(), "Arch".into()], integration: true };
-        let l = launch_for(&own, Path::new(r"C:\x"), true);
+        let l = launch_for(&own, Path::new(r"C:\x"), Os::Windows);
         assert_eq!(l.args, ["-d", "Arch"]);
         assert!(!l.hooks);
     }
 
     #[test]
     fn unix_bash_and_zsh_get_hooks_other_shells_dont() {
-        let l = launch_for(&s("/bin/bash"), Path::new("/tmp"), false);
+        let l = launch_for(&s("/bin/bash"), Path::new("/tmp"), Os::Unix);
         assert!(l.hooks);
         assert_eq!(l.cwd.as_deref(), Some(Path::new("/tmp")));
         assert!(l.args[1].contains("exec /bin/bash --rcfile"));
         assert_eq!(l.env.get("TERM").map(String::as_str), Some("xterm-256color"));
-        let l = launch_for(&s("/bin/zsh"), Path::new("/tmp"), false);
+        let l = launch_for(&s("/bin/zsh"), Path::new("/tmp"), Os::Unix);
         assert!(l.hooks);
         assert_eq!(l.cwd.as_deref(), Some(Path::new("/tmp")));
-        assert!(l.args[1].contains("exec /bin/zsh -li"));
-        let l = launch_for(&s("/usr/bin/fish"), Path::new("/tmp"), false);
+        // -f: the outer shell skips the user's files; the shims read them once.
+        assert_eq!(l.args[..2], ["-f", "-c"]);
+        assert!(l.args[2].ends_with("exec /bin/zsh -i"), "{}", l.args[2]);
+        assert_eq!(l.args.len(), 6);
+        // A login shell only on macOS, as its terminals do.
+        let l = launch_for(&s("/bin/zsh"), Path::new("/tmp"), Os::Mac);
+        assert!(l.args[2].ends_with("exec /bin/zsh -li"), "{}", l.args[2]);
+        let l = launch_for(&s("/usr/bin/fish"), Path::new("/tmp"), Os::Unix);
         assert!(!l.hooks && l.args.is_empty());
         let off = Settings { shell: "bash".into(), integration: false, ..Settings::default() };
-        assert!(!launch_for(&off, Path::new("/tmp"), false).hooks);
+        assert!(!launch_for(&off, Path::new("/tmp"), Os::Unix).hooks);
         let off_zsh = Settings { shell: "zsh".into(), integration: false, ..Settings::default() };
-        assert!(!launch_for(&off_zsh, Path::new("/tmp"), false).hooks);
+        assert!(!launch_for(&off_zsh, Path::new("/tmp"), Os::Unix).hooks);
     }
 
     #[test]
