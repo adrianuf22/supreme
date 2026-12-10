@@ -1,8 +1,8 @@
 # Builds a universal (Apple Silicon + Intel) Supreme.app from master once CI
-# has passed on it, or by hand from the Actions tab. The zip is uploaded as an
-# artifact with a build provenance attestation, so anyone can check it was
-# built here from that commit:
-#   gh attestation verify Supreme-macos.zip -R reisraff/supreme
+# has passed on it, or by hand from the Actions tab on master. The zip is
+# uploaded as an artifact with a build provenance attestation, so anyone can
+# check it was built here, from master:
+#   gh attestation verify Supreme-macos.zip -R reisraff/supreme --source-ref refs/heads/master
 name: macOS build
 
 on:
@@ -21,13 +21,19 @@ env:
 
 jobs:
   build:
-    # Only pushes to this repository's master, never a pull request (from a
-    # fork or not), so the attested binary is always code that was merged.
+    # Only master of this repository, never a pull request (from a fork or
+    # not) or another branch, so the attested binary is always merged code.
+    # A workflow_run runs on master's newest commit (github.sha), which the
+    # attestation names; when CI passed for an older one, skip it: the newer
+    # commit's own CI run builds that one.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/master') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha)
     runs-on: macos-latest
     permissions:
       contents: read
@@ -36,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin
       - run: scripts/bundle-macos.sh --universal dist
@@ -52,6 +58,6 @@ jobs:
           subject-path: dist/Supreme-macos.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Supreme-macos-${{ github.event.workflow_run.head_sha || github.sha }}
+          name: Supreme-macos-${{ github.sha }}
           path: dist/Supreme-macos.zip
           if-no-files-found: error
