@@ -361,9 +361,10 @@ no window answers, it opens a new one.
 Two GitHub Actions workflows:
 
 - **CI** (`.github/workflows/ci.yml`) runs `cargo clippy -D warnings` and
-  `cargo test` on Linux and macOS for every pull request and push to `master`,
-  with Rust 1.84, the version the project builds with. A change that breaks
-  the macOS build or its tests shows up here, without a Mac.
+  `cargo test` on Linux, macOS and Windows for every pull request and push to
+  `master`, with Rust 1.84, the version the project builds with. A change that
+  breaks the macOS or Windows build or its tests shows up here, without a Mac
+  or a Windows machine.
 - **macOS build** (`.github/workflows/macos-build.yml`) runs once CI has passed
   on a push to `master` (never for a pull request), or by hand from the
   Actions tab, only on `master`. When two pushes land close together, only
@@ -387,6 +388,41 @@ The app is signed ad hoc, not with an Apple Developer ID, and isn't notarized,
 so macOS blocks a downloaded copy until the quarantine flag is removed (or
 until you allow it in System Settings → Privacy & Security).
 `scripts/install-macos.sh` builds on your own Mac and needs none of this.
+
+### Windows builds
+
+**Windows build** (`.github/workflows/windows-build.yml`) follows the same
+rules as the macOS build: after CI passes on a push to `master`, or by hand on
+`master`, newest commit only. It runs `scripts/build-windows.sh` on Linux, the
+same zig cross-build as `scripts/install-wsl.sh`, checks that the result is a
+64-bit GUI exe, and uploads `Supreme-windows.zip` with a build provenance
+attestation. A second job then starts the exe on a Windows runner and checks
+that it prints its version.
+
+```powershell
+gh attestation verify Supreme-windows.zip -R reisraff/supreme --source-ref refs/heads/master
+Expand-Archive Supreme-windows.zip -DestinationPath "$env:LOCALAPPDATA\Programs\Supreme" -Force
+```
+
+The exe isn't code-signed, so SmartScreen may warn the first time it runs
+(**More info → Run anyway**). `scripts/install-wsl.sh` builds it locally and
+also links the `sup` launcher.
+
+### Linux builds
+
+**Linux build** (`.github/workflows/linux-build.yml`) follows the same rules.
+It runs `scripts/build-linux.sh`, which builds with zig against glibc 2.17, so
+the one binary runs on any x86_64 distribution from about 2014 on, whatever
+the build machine's glibc. The workflow checks that the binary needs nothing
+newer than glibc 2.17 and prints its version, then uploads
+`Supreme-linux-x86_64.tar.gz` (the binary and `LICENSE`) with a build
+provenance attestation.
+
+```bash
+gh attestation verify Supreme-linux-x86_64.tar.gz -R reisraff/supreme --source-ref refs/heads/master
+tar -xzf Supreme-linux-x86_64.tar.gz
+install -m 755 supreme/supreme ~/.local/bin/supreme
+```
 
 ### Screenshots
 

@@ -2352,13 +2352,18 @@ fn pick_folder_macos() -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
+/// The user's home folder: `HOME`, or on Windows (which doesn't set it) `USERPROFILE`.
+fn home_dir() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    var("HOME").or_else(|| if cfg!(windows) { var("USERPROFILE") } else { None })
+}
+
 /// Resolves `~` and relative paths typed into a dialog.
 fn expand(input: &str, base: &Path) -> PathBuf {
     let input = input.trim();
     let path = match input.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-            home.join(rest.trim_start_matches('/'))
+            home_dir().unwrap_or_default().join(rest.trim_start_matches('/'))
         }
         _ => PathBuf::from(input),
     };
@@ -2376,7 +2381,7 @@ mod tests {
     #[test]
     fn expand_paths() {
         let base = Path::new("/work");
-        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        let home = home_dir().expect("HOME, or USERPROFILE on Windows");
         assert_eq!(expand("~", base), home);
         assert_eq!(expand("~/a.txt", base), home.join("a.txt"));
         assert_eq!(expand("b/c.rs", base), PathBuf::from("/work/b/c.rs"));

@@ -43,6 +43,8 @@ This script:
 3. links the `sup` launcher into `~/.local/bin`.
 
 Re-run it to update; close Supreme first, because Windows can't replace a running exe.
+CI also builds `supreme.exe` from every commit on `master`; see
+[docs/FEATURES.md](docs/FEATURES.md#windows-builds) to download and verify it.
 
 ### macOS
 
@@ -61,6 +63,10 @@ cargo build --release
 cp target/release/supreme ~/.local/bin/sup
 ```
 
+`scripts/build-linux.sh` builds a binary that also runs on older distributions
+(glibc 2.17 or newer). CI builds one from every commit on `master`; see
+[docs/FEATURES.md](docs/FEATURES.md#linux-builds).
+
 ## Usage
 
 ```bash
@@ -78,9 +84,10 @@ cargo run -- .               # run the Linux build (under WSLg on WSL)
 cargo test
 cargo clippy
 scripts/build-windows.sh     # → target/x86_64-pc-windows-gnu/release/supreme.exe
+scripts/build-linux.sh       # → target/x86_64-unknown-linux-gnu/release/supreme (glibc 2.17+)
 ```
 
-The Windows build cross-compiles with [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild),
+The Windows and portable Linux builds use [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild),
 with zig installed from pip into `.local-venv`, so it needs no `sudo` and no mingw.
 The script installs anything missing on its first run.
 
