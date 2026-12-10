@@ -54,7 +54,11 @@ const BASH_LAUNCH: &str =
 
 /// Sourced instead of `~/.zshrc` (which it sources first). `preexec` runs
 /// before each command; `precmd` after it, with its exit status.
-const ZSH_HOOKS: &str = r#"rm -rf -- "$_SUP_TMP"
+const ZSH_HOOKS: &str = r#"# Only delete the throwaway dir mktemp made ("…/supreme-zsh.XXXXXX"); anything
+# else (empty, "/", a tampered value) is refused, so a bad value can't nuke a tree.
+case "${_SUP_TMP:-}" in
+  */supreme-zsh.??????) [ -d "${_SUP_TMP:-}" ] && rm -rf -- "${_SUP_TMP:-}" ;;
+esac
 unset _SUP_TMP
 if [ -n "${_SUP_ZDOTDIR+x}" ]; then ZDOTDIR=$_SUP_ZDOTDIR; unset _SUP_ZDOTDIR; else unset ZDOTDIR; fi
 HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
