@@ -65,7 +65,8 @@ pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -
     for event in events {
         let before = text.len();
         match event {
-            Event::Text(t) | Event::Ime(egui::ImeEvent::Commit(t)) if t != "\n" && t != "\r" => {
+            // An empty commit would delete every selection; egui's TextEdit skips it too.
+            Event::Text(t) | Event::Ime(egui::ImeEvent::Commit(t)) if !t.is_empty() && t != "\n" && t != "\r" => {
                 multi.insert(text, &t);
                 changed = true;
             }
