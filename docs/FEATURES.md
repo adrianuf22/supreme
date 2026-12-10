@@ -369,8 +369,8 @@ Two GitHub Actions workflows:
 To install a build, download the artifact from the run, then check that
 GitHub built it from this repository before opening it. A download from the
 browser is `Supreme-macos-<commit>.zip` with `Supreme-macos.zip` inside (GitHub
-zips artifacts again); `gh run download <run id> -R reisraff/supreme` saves
-the inner zip directly.
+zips artifacts again); `gh run download <run id> -R reisraff/supreme -n
+Supreme-macos-<commit>` saves the inner zip in the current folder.
 
 ```bash
 gh attestation verify Supreme-macos.zip -R reisraff/supreme --source-ref refs/heads/master
