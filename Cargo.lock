@@ -2940,6 +2940,7 @@ dependencies = [
  "alacritty_terminal",
  "eframe",
  "regex",
+ "rustix 0.38.44",
  "serde",
  "serde_json",
  "syntect",
