@@ -116,6 +116,7 @@ for arg in "$@"; do
     esac
 done
 
-# Start detached so the shell is free, like subl.
-nohup "$exe" "${args[@]}" >/dev/null 2>&1 &
+# Start detached so the shell is free, like subl. With no arguments `args` is
+# empty, which macOS's bash 3.2 calls unbound under `set -u`: hence the `+`.
+nohup "$exe" ${args[@]+"${args[@]}"} >/dev/null 2>&1 &
 disown
