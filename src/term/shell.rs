@@ -108,9 +108,11 @@ const ZSH_LAUNCH: &str = concat!(
     "if [ -n \"${ZDOTDIR+x}\" ]; then export _SUP_ZDOTDIR=$ZDOTDIR; fi; ",
     "d=$(mktemp -d \"${TMPDIR:-/tmp}/supreme-zsh.XXXXXX\") || exit 1; ",
     "export _SUP_TMP=$d; ",
-    "printf %s \"$0\" | base64 -d > \"$d/.zshrc\"; ",
-    "printf %s \"$1\" | base64 -d > \"$d/.zshenv\"; ",
-    "printf %s \"$2\" | base64 -d > \"$d/.zprofile\"; ",
+    // macOS 12 and older only decode with -D.
+    "dec() { printf %s \"$1\" | base64 -d 2>/dev/null || printf %s \"$1\" | base64 -D; }; ",
+    "dec \"$0\" > \"$d/.zshrc\"; ",
+    "dec \"$1\" > \"$d/.zshenv\"; ",
+    "dec \"$2\" > \"$d/.zprofile\"; ",
     "ZDOTDIR=$d exec zsh -i",
 );
 
