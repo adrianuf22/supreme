@@ -101,8 +101,9 @@ pub fn apply_events(ctx: &egui::Context, multi: &mut Multi, text: &mut String) -
                     }
                     Key::ArrowLeft if line => multi.move_all(text, Motion::Home, extend),
                     Key::ArrowRight if line => multi.move_all(text, Motion::End, extend),
-                    Key::ArrowUp if line => *multi = Multi::new(Sel::caret(0)),
-                    Key::ArrowDown if line => *multi = Multi::new(Sel::caret(text.chars().count())),
+                    // Without Shift the carets meet at one end and become one.
+                    Key::ArrowUp if line => multi.move_all(text, Motion::Top, extend),
+                    Key::ArrowDown if line => multi.move_all(text, Motion::Bottom, extend),
                     Key::Backspace => multi.backspace(text, word),
                     Key::Delete => multi.delete(text, word),
                     Key::Enter => multi.insert(text, "\n"),
@@ -252,6 +253,17 @@ mod tests {
         frame(&mut m, &mut text, vec![key(Key::Backspace, MAC_CMD)]);
         assert_eq!(text, "\n");
         assert_eq!(m.sels, vec![Sel::caret(0), Sel::caret(1)]);
+    }
+
+    #[test]
+    fn cmd_up_and_down_go_to_the_ends_shift_selects() {
+        let (mut m, mut text) = two_carets();
+        frame(&mut m, &mut text, vec![key(Key::ArrowDown, MAC_CMD | Modifiers::SHIFT)]);
+        // Both selections reach the end and merge into one.
+        assert_eq!(m.sels, vec![Sel::new(1, 9)]);
+        let (mut m, mut text) = two_carets();
+        frame(&mut m, &mut text, vec![key(Key::ArrowUp, MAC_CMD)]);
+        assert_eq!(m.sels, vec![Sel::caret(0)]);
     }
 
     #[test]
