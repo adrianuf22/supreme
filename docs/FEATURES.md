@@ -210,11 +210,14 @@ integration = true         # false: plain bash/zsh, no running/✓/✗ marks
 ```
 
 With bash (directly or through `wsl.exe`) and zsh, Supreme adds a few lines after
-your `~/.bashrc` or `~/.zshrc`. They are passed in the launch command, so nothing
-is written to your rc files.
-your files. They report the running command, its exit status and the current
-folder through the terminal title, so the sidebar can show them and relative
-paths can be clicked. Other shells work too, without those marks.
+your `~/.bashrc` or `~/.zshrc`. Your own files are never changed: for bash the
+lines are passed in the launch command; for zsh they go in a temporary
+`ZDOTDIR` that reads your startup files (`ZDOTDIR` included) and is deleted as
+the shell starts. zsh starts as a login shell on macOS, as Terminal does, and
+as a plain interactive shell elsewhere. The lines report the running command,
+its exit status and the current folder through the terminal title, so the
+sidebar can show them and relative paths can be clicked. Other shells work
+too, without those marks.
 
 ## Status bar
 
@@ -354,7 +357,8 @@ Two GitHub Actions workflows:
   the macOS build or its tests shows up here, without a Mac.
 - **macOS build** (`.github/workflows/macos-build.yml`) runs once CI has passed
   on a push to `master` (never for a pull request), or by hand from the
-  Actions tab. It runs `scripts/bundle-macos.sh --universal` (Apple Silicon and
+  Actions tab, only on `master`. When two pushes land close together, only
+  the newer one is built. It runs `scripts/bundle-macos.sh --universal` (Apple Silicon and
   Intel), checks the result, and uploads `Supreme-macos.zip` as an artifact
   with a build provenance attestation.
 
@@ -362,7 +366,7 @@ To install a build, download the artifact from the run, then check that
 GitHub built it from this repository before opening it:
 
 ```bash
-gh attestation verify Supreme-macos.zip -R reisraff/supreme
+gh attestation verify Supreme-macos.zip -R reisraff/supreme --source-ref refs/heads/master
 unzip Supreme-macos.zip -d ~/Applications
 xattr -dr com.apple.quarantine ~/Applications/Supreme.app
 ```
