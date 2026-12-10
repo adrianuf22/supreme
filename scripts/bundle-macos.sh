@@ -55,20 +55,9 @@ if [[ -e $app ]]; then
     rm -rf -- "$app"
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/supreme"
 
-# The icon's sizes are made in a fresh folder from mktemp, which is the only
-# thing the rm below removes.
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/supreme-icon.XXXXXX")
-iconset="$tmp/supreme.iconset"
-mkdir "$iconset"
-for s in 16 32 128 256 512; do
-    sips -z "$s" "$s" assets/icon.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s * 2)) $((s * 2)) assets/icon.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/supreme.icns"
-rm -rf -- "$tmp"
-
+# Info.plist first: if the run stops halfway, the next one still sees a
+# Supreme.app it may replace.
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -95,6 +84,19 @@ cat >"$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+cp "$bin" "$app/Contents/MacOS/supreme"
+
+# The icon's sizes are made in a fresh folder from mktemp, which is the only
+# thing the rm below removes.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/supreme-icon.XXXXXX")
+iconset="$tmp/supreme.iconset"
+mkdir "$iconset"
+for s in 16 32 128 256 512; do
+    sips -z "$s" "$s" assets/icon.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) assets/icon.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/supreme.icns"
+rm -rf -- "$tmp"
 
 # Ad-hoc: no Apple account needed. It seals the bundle, but Gatekeeper still
 # asks before opening a downloaded copy (see docs/FEATURES.md).

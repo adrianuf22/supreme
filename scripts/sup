@@ -60,9 +60,14 @@ real_dir() {
 }
 
 # Like GNU `realpath -m`: absolute, even when the file or its folders don't
-# exist yet.
+# exist yet. The fallback, for macOS, doesn't resolve `..` past a missing
+# folder or symlinks to files.
 abs_path() {
     local p=$1
+    # GNU realpath (Linux, WSL) does it all; macOS's has no -m.
+    if realpath -m -- "$p" 2>/dev/null; then
+        return
+    fi
     if [[ -d $p ]]; then
         real_dir "$p"
         return
