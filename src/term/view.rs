@@ -148,10 +148,13 @@ pub fn show(
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
         });
-        // Allow IME / dead keys (e.g. ~, ^) to commit into the terminal.
-        ui.ctx().output_mut(|o| {
-            o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: rect });
-        });
+        // macOS: let IME and dead keys (e.g. ~, ^ with Option) commit into the
+        // terminal. Elsewhere the keyboard keeps working as before.
+        if cfg!(target_os = "macos") {
+            ui.ctx().output_mut(|o| {
+                o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: rect });
+            });
+        }
     }
 
     let ctx = ui.ctx().clone();
@@ -197,6 +200,7 @@ pub fn show(
     }
     if focused {
         let events = ui.input(|i| i.events.clone());
+        let mac = cfg!(target_os = "macos");
         let mut mods_now = ui.input(|i| i.modifiers);
         // Copy/Cut/Paste events carry no modifiers, and a quick Ctrl+Shift+C
         // may be over by the end of the frame: the key's own event knows.
@@ -207,7 +211,6 @@ pub fn show(
         if let Some(m) = clip_key {
             mods_now.shift |= m.shift;
             mods_now.ctrl |= m.ctrl;
-            mods_now.mac_cmd |= m.mac_cmd;
         }
         for event in events {
             match event {
@@ -242,9 +245,11 @@ pub fn show(
                         }
                     }
                 }
-                // Ctrl+Shift+C (or Cmd+C on macOS) copies; Ctrl+C is the interrupt (egui turns it into Copy).
+                // Ctrl+Shift+C copies; Ctrl+C is the interrupt (egui turns it into
+                // Copy). On macOS only Cmd+C makes a Copy (Ctrl+C arrives as a key),
+                // so it always copies, even if Cmd is already up by this frame.
                 egui::Event::Copy => {
-                    if mods_now.shift || mods_now.mac_cmd {
+                    if mac || mods_now.shift {
                         out.copy = engine.term.lock().selection_to_string().filter(|s| !s.is_empty());
                     } else {
                         engine.write(vec![0x03]);
@@ -252,12 +257,12 @@ pub fn show(
                     }
                 }
                 egui::Event::Cut => {
-                    if !mods_now.shift && !mods_now.mac_cmd {
+                    if !mac && !mods_now.shift {
                         engine.write(vec![0x18]);
                     }
                 }
                 egui::Event::Paste(text) => {
-                    if mods_now.shift || !mods_now.ctrl || mods_now.mac_cmd {
+                    if mac || mods_now.shift || !mods_now.ctrl {
                         paste(engine, mode, &text);
                     } else {
                         engine.write(vec![0x16]);
