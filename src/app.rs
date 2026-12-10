@@ -1376,7 +1376,12 @@ impl Supreme {
                     return;
                 }
                 let max = (ui.ctx().screen_rect().height() * 0.4).max(80.0);
-                egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show(ui, |ui| {
+                // The panel lays out in last frame's height. Without a minimum the
+                // scroll area shrinks to it, and the panel never grows to fit new rows.
+                let gap = ui.spacing().item_spacing.y;
+                let rows: f32 = self.terms.iter().map(|t| row_height(t) + gap).sum::<f32>() - gap;
+                let list = egui::ScrollArea::vertical().max_height(max).min_scrolled_height(rows.min(max));
+                list.auto_shrink([false, true]).show(ui, |ui| {
                     for t in &self.terms {
                         let r = terminal_row(ui, t, self.shown_term == Some(t.id));
                         if r.double_clicked() {
@@ -2222,6 +2227,16 @@ fn entry_menu(ui: &mut egui::Ui, path: &Path, is_dir: bool, is_root: bool, actio
     item(ui, "Open Terminal Here", Action::NewTerminal(Some(dir)));
 }
 
+/// Height of a session's sidebar row: taller when a second line shows what
+/// runs in it or how it ended.
+fn row_height(t: &Session) -> f32 {
+    match t.status() {
+        Status::Running if t.running.is_some() => 36.0,
+        Status::Exited(_) | Status::Failed => 36.0,
+        _ => 22.0,
+    }
+}
+
 /// One session in the sidebar: a status mark, its name, and what runs in it.
 fn terminal_row(ui: &mut egui::Ui, t: &Session, shown: bool) -> egui::Response {
     let status = t.status();
@@ -2232,7 +2247,7 @@ fn terminal_row(ui: &mut egui::Ui, t: &Session, shown: bool) -> egui::Response {
         Status::Failed => Some("couldn't start".into()),
         _ => None,
     };
-    let height = if sub.is_some() { 36.0 } else { 22.0 };
+    let height = row_height(t);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
     let painter = ui.painter_at(rect);
     if shown {
