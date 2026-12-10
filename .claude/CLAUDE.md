@@ -26,6 +26,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.5`.
 | `src/tree.rs` | `Node`: lazily read folder tree (dirs first, `.git` hidden) |
 | `src/ipc.rs` | `-a` support: running window listens on 127.0.0.1, port + token in a per-user file |
 | `scripts/build-windows.sh` | Cross-compiles `supreme.exe` from WSL via `cargo-zigbuild` |
+| `scripts/build-linux.sh` | Linux binary via `cargo-zigbuild` against glibc 2.17 (runs on old distros); shares `scripts/zig-setup.sh` (venv + pinned `ziglang`, rustup target, `cargo-zigbuild`) with `build-windows.sh` |
 | `scripts/install-wsl.sh` | Builds and installs the exe, links the launcher to `~/.local/bin/sup` |
 | `build.rs` | Links `assets/windows/supreme.res` (the exe icon) into Windows builds |
 | `assets/` | Logo: `icon.png` (1024 px app icon), `mark.png`, `wordmark-{light,dark}.png`; `icon-256.png` is embedded as the window icon |
@@ -33,7 +34,7 @@ sidebar (several folders), tabbed editor, status bar. Version `0.1.0-beta.5`.
 | `scripts/sup` | Launcher (`sup`), like `subl`: on WSL converts paths with `wslpath -w` and starts the exe detached; on macOS/Linux runs the native binary |
 | `scripts/bundle-macos.sh` | Builds `Supreme.app` (`--universal`: arm64 + x86_64 via `lipo`), Info.plist, icon, ad-hoc signature |
 | `scripts/install-macos.sh` | Bundles the app into `~/Applications`, links the launcher to `~/.local/bin/sup` |
-| `.github/workflows/` | `ci.yml`: clippy + tests on Linux and macOS (Rust 1.84); `macos-build.yml`: after CI passes on `master`, an attested universal `Supreme-macos.zip` |
+| `.github/workflows/` | `ci.yml`: clippy + tests on Linux, macOS and Windows (Rust 1.84); after CI passes on `master`: `macos-build.yml` (attested universal `Supreme-macos.zip`), `windows-build.yml` (zig cross-build → attested `Supreme-windows.zip`, then `--version` on a Windows runner), `linux-build.yml` (glibc 2.17 → attested `Supreme-linux-x86_64.tar.gz`) |
 | `docs/FEATURES.md`, `docs/images/` | The full user guide and its screenshots |
 | `scripts/ui-drive.py` | Drives the Linux build through XTEST (typing, shortcuts, screenshots) for UI checks |
 
@@ -77,6 +78,7 @@ cargo run -- .                  # Linux build (WSLg)
 cargo test                      # unit tests in every module (detect corpus, theme overrides, cache, palette ranking…)
 cargo clippy                    # must stay warning-free
 scripts/build-windows.sh        # → target/x86_64-pc-windows-gnu/release/supreme.exe
+scripts/build-linux.sh          # → target/x86_64-unknown-linux-gnu/release/supreme (glibc 2.17+)
 scripts/install-wsl.sh          # build + install exe + link launcher
 scripts/install-macos.sh        # macOS: build + install Supreme.app + link launcher
 ```
