@@ -27,5 +27,9 @@ alacritty_terminal = "0.25"
 # feature, which Linux gets via winit but macOS does not.
 rustix = { version = "0.38", features = ["std"] }
 
+# Windows: a job object ends the terminals' consoles and shells with Supreme (src/term/job.rs)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [profile.release]
 lto = true

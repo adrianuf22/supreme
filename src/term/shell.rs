@@ -3,7 +3,8 @@
 //! - `terminal.toml` picks the program (`wsl.exe` on Windows, `$SHELL` on Linux/macOS).
 //! - With bash (directly or through `wsl.exe`) or zsh, Supreme adds hooks that
 //!   report, through the window title, which command runs, its exit code and
-//!   the current folder. They are passed inline (base64), so no file is kept.
+//!   the current folder. Nothing is kept on disk: bash gets them inline
+//!   (base64), zsh from a temporary `ZDOTDIR` removed as it starts.
 //! - `token_at` finds a URL or `path:line:col` under the mouse.
 
 use std::collections::HashMap;
@@ -97,8 +98,9 @@ add-zsh-hook precmd __sup_precmd
 "#;
 
 /// Run with `zsh -f -c` (`-f`: none of the user's files, so `.zshenv` is
-/// read once, by the shim). `$0`, `$1`, `$2`: base64 of the `.zshrc`,
-/// `.zshenv` and `.zprofile` to write. `exec zsh -i` gets ` -l` added on
+/// read once, by the shim). `$0`, `$1`, `$2`: the `.zshrc`, `.zshenv` and
+/// `.zprofile` to write, as plain text (zsh is never started through
+/// `wsl.exe`, so they need no base64). `exec zsh -i` gets ` -l` added on
 /// macOS, where terminals start login shells.
 const ZSH_LAUNCH: &str = concat!(
     "export TERM=xterm-256color COLORTERM=truecolor; ",
@@ -108,9 +110,9 @@ const ZSH_LAUNCH: &str = concat!(
     "if [ -n \"${ZDOTDIR+x}\" ]; then export _SUP_ZDOTDIR=$ZDOTDIR; fi; ",
     "d=$(mktemp -d \"${TMPDIR:-/tmp}/supreme-zsh.XXXXXX\") || exit 1; ",
     "export _SUP_TMP=$d; ",
-    "printf %s \"$0\" | base64 -d > \"$d/.zshrc\"; ",
-    "printf %s \"$1\" | base64 -d > \"$d/.zshenv\"; ",
-    "printf %s \"$2\" | base64 -d > \"$d/.zprofile\"; ",
+    "printf %s \"$0\" > \"$d/.zshrc\"; ",
+    "printf %s \"$1\" > \"$d/.zshenv\"; ",
+    "printf %s \"$2\" > \"$d/.zprofile\"; ",
     "ZDOTDIR=$d exec zsh -i",
 );
 
@@ -219,7 +221,7 @@ fn launch_for(settings: &Settings, dir: &Path, os: Os) -> Launch {
     } else if base == "zsh" && !custom_args && settings.integration {
         let flags = if os == Os::Mac { "-li" } else { "-i" };
         let launch = ZSH_LAUNCH.replace("exec zsh -i", &format!("exec {} {flags}", sh_quote(&program)));
-        args.extend(["-f".into(), "-c".into(), launch, base64(ZSH_HOOKS), base64(&zsh_shim(".zshenv")), base64(&zsh_shim(".zprofile"))]);
+        args.extend(["-f".into(), "-c".into(), launch, ZSH_HOOKS.into(), zsh_shim(".zshenv"), zsh_shim(".zprofile")]);
         hooks = true;
     } else if base == "zsh" && !custom_args && os == Os::Mac {
         // Without the hooks, still a login shell on macOS: an app started from

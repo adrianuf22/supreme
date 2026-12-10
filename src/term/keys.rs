@@ -70,7 +70,6 @@ pub fn encode(key: Key, mods: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// The control character Ctrl+key sends.
 /// Whether the key types text without Alt, so egui also sends that text: with
 /// Alt it is sent as ESC + letter by [`encode`] and its text event must be
 /// skipped. Backspace, Enter, Tab… type no text, so there is none to skip.
@@ -78,6 +77,7 @@ pub fn types_text(key: Key, mods: Modifiers, app_cursor: bool) -> bool {
     encode(key, Modifiers { alt: false, ..mods }, app_cursor).is_none()
 }
 
+/// The control character Ctrl+key sends.
 fn control(key: Key) -> Option<u8> {
     if let Some(c) = letter(key).filter(char::is_ascii_lowercase) {
         return Some(c as u8 - b'a' + 1);
