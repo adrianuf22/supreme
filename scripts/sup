@@ -116,7 +116,24 @@ for arg in "$@"; do
     esac
 done
 
-# Start detached so the shell is free, like subl. With no arguments `args` is
-# empty, which macOS's bash 3.2 calls unbound under `set -u`: hence the `+`.
+# With no arguments `args` is empty, which macOS's bash 3.2 calls unbound
+# under `set -u`: hence the `${args[@]+...}` below.
+
+# macOS: a binary started straight from a shell stays behind the terminal, and
+# macOS won't let it take the focus. Launching the .app through `open` (Launch
+# Services) brings it to the front. -n starts a new instance, like the other
+# platforms do; `open` doesn't pass on our environment, so the variables
+# Supreme and its terminals use are passed with --env.
+if [[ $(uname -s) == Darwin && $exe == */Contents/MacOS/* ]]; then
+    env_args=()
+    for var in SUPREME_CONFIG XDG_CONFIG_HOME SHELL PATH LANG LC_ALL; do
+        if [[ -n ${!var:-} ]]; then
+            env_args+=(--env "$var=${!var}")
+        fi
+    done
+    exec open -n -a "${exe%%/Contents/MacOS/*}" ${env_args[@]+"${env_args[@]}"} --args ${args[@]+"${args[@]}"}
+fi
+
+# Start detached so the shell is free, like subl.
 nohup "$exe" ${args[@]+"${args[@]}"} >/dev/null 2>&1 &
 disown
